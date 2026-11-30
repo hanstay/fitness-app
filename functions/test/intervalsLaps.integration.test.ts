@@ -43,6 +43,21 @@ afterEach(() => vi.unstubAllGlobals());
 const rejectOnAbort = (init: RequestInit) =>
   new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
 
+const realShapeLaps = {
+  id: "i1",
+  analyzed: true,
+  icu_intervals: [
+    { type: "WORK", start_time: 0, end_time: 139, elapsed_time: 139, moving_time: 139, distance: 304.5, average_heartrate: 119, max_heartrate: 121 },
+    { type: "RECOVERY", start_time: 139, end_time: 140, elapsed_time: 1, moving_time: 1, distance: 2.6, average_heartrate: 121, max_heartrate: 121 },
+    { type: "WORK", start_time: 140, end_time: 380, elapsed_time: 240, moving_time: 238, distance: 1000.2, average_heartrate: 150.4, max_heartrate: 158 },
+    { type: "RECOVERY", start_time: 380, end_time: 381, elapsed_time: 1, moving_time: 1, distance: 2.7, average_heartrate: 158, max_heartrate: 158 },
+    { type: "WORK", start_time: 381, end_time: 616, elapsed_time: 235, moving_time: 235, distance: 1000, average_heartrate: 162.6, max_heartrate: 170 },
+    { type: "RECOVERY", start_time: 616, end_time: 617, elapsed_time: 1, moving_time: 1, distance: 2.6, average_heartrate: 170, max_heartrate: 170 },
+    { type: "WORK", start_time: 617, end_time: 917, elapsed_time: 300, moving_time: 295, distance: 1198.7, average_heartrate: 131, max_heartrate: 140 },
+  ],
+  icu_groups: [{ id: "g1", count: 4, elapsed_time: 914 }],
+};
+
 const threeLaps = {
   icu_intervals: [
     { elapsed_time: 270, moving_time: 260, distance: 1000, average_heartrate: 165, max_heartrate: 172 },
@@ -68,6 +83,19 @@ describe("intervals.icu lap sync", () => {
     await syncIntervalsActivitiesForUser(UID, "token");
     expect(lapUrls()).toHaveLength(0);
     expect((await storedActivity(1))?.laps).toHaveLength(3);
+  });
+
+  it("drops 1-second slivers between laps and keeps the real laps in order", async () => {
+    activities = [activity(1, 4)];
+    lapResponses["1"] = { status: 200, body: realShapeLaps };
+
+    await syncIntervalsActivitiesForUser(UID, "token");
+    expect((await storedActivity(1))?.laps).toEqual([
+      { durationS: 139, distanceM: 305, avgHr: 119, maxHr: 121 },
+      { durationS: 240, distanceM: 1000, avgHr: 150, maxHr: 158 },
+      { durationS: 235, distanceM: 1000, avgHr: 163, maxHr: 170 },
+      { durationS: 300, distanceM: 1199, avgHr: 131, maxHr: 140 },
+    ]);
   });
 
   it("does not fetch laps for an activity without at least two laps", async () => {
@@ -183,13 +211,13 @@ describe("intervals.icu lap sync", () => {
     activities = [activity(1, 120)];
     lapResponses["1"] = {
       status: 200,
-      body: { icu_intervals: Array.from({ length: 120 }, (_, i) => ({ elapsed_time: i + 1 })) },
+      body: { icu_intervals: Array.from({ length: 120 }, (_, i) => ({ elapsed_time: i + 2 })) },
     };
 
     await syncIntervalsActivitiesForUser(UID, "token");
     const laps = (await storedActivity(1))?.laps;
     expect(laps).toHaveLength(100);
-    expect(laps[0]).toEqual({ durationS: 1, distanceM: null, avgHr: null, maxHr: null });
-    expect(laps[99]).toEqual({ durationS: 100, distanceM: null, avgHr: null, maxHr: null });
+    expect(laps[0]).toEqual({ durationS: 2, distanceM: null, avgHr: null, maxHr: null });
+    expect(laps[99]).toEqual({ durationS: 101, distanceM: null, avgHr: null, maxHr: null });
   });
 });

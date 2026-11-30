@@ -77,7 +77,10 @@ async function fetchLaps(
     if (!res.ok) return null;
     const body = (await res.json()) as { icu_intervals?: unknown } | null;
     if (!Array.isArray(body?.icu_intervals)) return null;
-    return body.icu_intervals.slice(0, MAX_LAPS).map(toLap);
+    return body.icu_intervals
+      .map(toLap)
+      .filter((lap) => lap.durationS === null || lap.durationS > 1)
+      .slice(0, MAX_LAPS);
   } catch {
     return null;
   }
