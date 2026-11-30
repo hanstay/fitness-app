@@ -492,6 +492,28 @@ describe("group generation", () => {
       expect(active.data().currentPhaseIndex).toBe(advances ? 1 : 0);
     });
 
+    it("starts a phase moved to early on the group's date", async () => {
+      await seedGroup("g17", ["a", "b"]);
+      await seedMember("a", "a", "g17");
+      await seedMember("b", "b", "g17");
+      const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+      const base = { ...fixture.roadmap[0], endDate: "2026-09-19" };
+      const build = { ...base, phase: "Build", startDate: "2026-09-20", endDate: "2026-11-28" };
+      mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+        params.toolName === "record_group_program" ? { ...fixture, roadmap: [base, build] } : defaultFixtureResponse(params));
+      vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("a");
+      vi.setSystemTime(LATE_MORNING_UTC);
+      await db.doc("users/a/state/summary").update({ timeZone: "Etc/GMT+12" });
+      await db.doc("users/b/state/summary").update({ timeZone: "Pacific/Kiritimati" });
+
+      await runGenerateProgram("b", { force: true });
+
+      const active = (await db.collection("groups/g17/programs").where("status", "==", "active").get()).docs[0];
+      expect(active.data().roadmap[0].endDate).toBe("2026-09-13");
+      expect(active.data().roadmap[1].startDate).toBe("2026-09-14");
+    });
+
     it("counts an event's weeks out from the group's date", async () => {
       await seedGroup("g17", ["a", "b"], { events: [{ name: "Race", date: "2026-09-26" }] });
       await seedMember("a", "a", "g17");

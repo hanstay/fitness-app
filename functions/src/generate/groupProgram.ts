@@ -254,7 +254,6 @@ export async function runGenerateGroupProgram(
   const group = await loadGroup(db, groupId);
   const memberUids = group.memberUids;
   const leaderTimeZone = await storedTimeZone(db, group.leaderUid);
-  // The shared plan moves on by the leader's calendar, whoever checks in.
   const groupTimeZone = leaderTimeZone ?? opts?.timeZone;
   const memberTimeZone = opts?.timeZone ?? leaderTimeZone;
 
