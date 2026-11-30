@@ -60,6 +60,30 @@ describe("formatRecentLog", () => {
   it("says so when nothing was logged in the window", () => {
     expect(formatRecentLog(sessions, "2026-12-01", 28)).toBe("No Hevy sessions logged in the last 28 days.");
   });
+
+  const logOf = (sets: HevySet[]) =>
+    formatRecentLog([session("2026-09-24", "Conditioning", [["Run", sets]])], "2026-09-27", 28);
+
+  it.each<[string, HevySet, string]>([
+    ["distance and time", set(null, null, { distance_km: 1, duration_seconds: 270 }), "1000m in 4:30"],
+    ["weight, distance and time", set(153, null, { distance_km: 0.04, duration_seconds: 70 }), "153kg 40m in 1:10"],
+    ["time under a minute", set(null, null, { duration_seconds: 45 }), "45s"],
+    ["weighted time under a minute", set(20, null, { duration_seconds: 45 }), "20kg 45s"],
+    ["time of a minute or more", set(null, null, { duration_seconds: 90 }), "1:30"],
+    ["time rounding up to a whole minute", set(null, null, { distance_km: 0.2, duration_seconds: 59.6 }), "200m in 1:00"],
+    ["time of an hour or more", set(null, null, { duration_seconds: 3725 }), "1:02:05"],
+    ["distance only", set(null, null, { distance_km: 5 }), "5000m"],
+    ["weight and distance", set(153, null, { distance_km: 0.04 }), "153kg 40m"],
+    ["weight and reps", set(100, 5), "100kg×5"],
+    ["reps only", set(null, 8), "8 reps"],
+  ])("formats %s", (_label, s, expected) => {
+    expect(logOf([s])).toBe(`- 2026-09-24 "Conditioning": Run: ${expected}`);
+  });
+
+  it("collapses identical timed sets and keeps different times apart", () => {
+    const run = (seconds: number) => set(null, null, { distance_km: 1, duration_seconds: seconds });
+    expect(logOf([run(270), run(270), run(271)])).toBe(`- 2026-09-24 "Conditioning": Run: 1000m in 4:30 ×2, 1000m in 4:31`);
+  });
 });
 
 describe("weeklySessionCounts", () => {
