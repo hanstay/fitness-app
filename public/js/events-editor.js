@@ -49,7 +49,10 @@ function eventRow(event = {}) {
   const showPastTag = () => {
     pastTag.style.display = isPastEvent({ ...row.keptFields, date: dateInput.value }) ? "" : "none";
   };
-  dateInput.addEventListener("change", showPastTag);
+  dateInput.addEventListener("change", () => {
+    delete row.keptFields.endDate;
+    showPastTag();
+  });
   showPastTag();
 
   const removeBtn = document.createElement("button");
@@ -64,10 +67,7 @@ function eventRow(event = {}) {
   return row;
 }
 
-/**
- * Renders the repeatable editor into `container`, seeded with `initialEvents`
- * (array of { name, date }). Starts with one blank row when there are none.
- */
+/** Starts with one blank row when there are no upcoming events. */
 export function renderEventsEditor(container, initialEvents = []) {
   container.innerHTML = "";
   const { upcoming, past } = splitEvents(initialEvents);
@@ -98,13 +98,15 @@ export function renderEventsEditor(container, initialEvents = []) {
   }
 }
 
-/** Reads the rows back out as [{ name, date }], dropping any row with no name. */
+/** Drops any row with no name. */
 export function collectEvents(container) {
   const out = [];
   container.querySelectorAll(".event-row").forEach((row) => {
     const name = row.querySelector(".event-name").value.trim().slice(0, 120);
     const date = row.querySelector(".event-date").value || null; // YYYY-MM-DD
-    if (name) out.push({ name, date, ...row.keptFields });
+    const { endDate, ...kept } = row.keptFields;
+    const endStillFits = endDate && (!date || endDate >= date);
+    if (name) out.push({ name, date, ...kept, ...(endStillFits ? { endDate } : {}) });
   });
   return out;
 }

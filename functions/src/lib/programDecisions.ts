@@ -13,6 +13,7 @@ export type { AthleteProfileSnapshot };
 
 const SIX_WEEKS_MS = 6 * 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
+const TARGET_AFTER_ROADMAP_DAYS = 14;
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -220,7 +221,11 @@ export function passedEventToRecoverFrom<T extends DatedEvent>(
   const phases = roadmap ?? [];
   if (!isDated(phases)) return null;
   const { startDate: lastStart, endDate: lastEnd } = phases[phases.length - 1] as { startDate: string; endDate: string };
-  const targetStillAhead = upcomingEvents(events, today).some((e) => e.date && e.date <= lastEnd);
+  const targetWindowEnd = addDays(lastEnd, TARGET_AFTER_ROADMAP_DAYS);
+  const targetStillAhead = upcomingEvents(events, today).some((e) => {
+    const day = e.date ?? lastDayOf(e);
+    return !!day && day <= targetWindowEnd;
+  });
   if (targetStillAhead) return null;
   return pastEvents(events, today)
     .filter((e) => (lastDayOf(e) as string) >= lastStart)

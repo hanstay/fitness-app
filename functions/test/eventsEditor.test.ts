@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error: a browser module with no types
 import { isPastEvent, splitEvents, collectEvents } from "../../public/js/events-editor.js";
+import { reconcileEvents } from "../src/lib/eventReconciliation";
 
 const TODAY = "2026-11-30";
 
@@ -54,5 +55,18 @@ describe("collectEvents", () => {
       { name: "Stage race", date: "2026-11-01", endDate: "2026-11-03", finishTimeMinutes: 600 },
       { name: "Hyrox", date: "2026-10-01", finishTimeMinutes: 85 },
     ]);
+  });
+
+  it("drops a kept endDate that would end before a changed date", () => {
+    const rows = [row("Stage race", "2026-12-10", { endDate: "2026-11-03", finishTimeMinutes: 600 })];
+    expect(collectEvents(container(rows))).toEqual([{ name: "Stage race", date: "2026-12-10", finishTimeMinutes: 600 }]);
+  });
+});
+
+describe("a reconciled multi-day event on the Program page", () => {
+  it("stays upcoming while it is running", () => {
+    const [stageRace] = reconcileEvents([], [{ name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" }], new Date("2026-11-21T00:00:00Z"));
+    expect(stageRace.endDate).toBe("2026-11-22");
+    expect(splitEvents([stageRace], "2026-11-21").upcoming).toEqual([stageRace]);
   });
 });

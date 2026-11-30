@@ -34,11 +34,11 @@ describe("groupEventInputSchema", () => {
     expect(groupEventInputSchema.safeParse(event).success).toBe(false);
   });
 
-  it.fails("rejects an endDate before the date", () => {
+  it("rejects an endDate before the date", () => {
     expect(groupEventInputSchema.safeParse({ name: "Stage race", date: "2026-12-08", endDate: "2026-12-06" }).success).toBe(false);
   });
 
-  it.fails.each([
+  it.each([
     ["date", { name: "Race", date: "next Saturday" }],
     ["date", { name: "Race", date: "2026-13-45" }],
     ["endDate", { name: "Race", date: "2026-12-06", endDate: "soon" }],

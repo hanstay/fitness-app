@@ -1,6 +1,13 @@
+interface SnapshotEvent {
+  name: string;
+  date?: string | null;
+  endDate?: string | null;
+  finishTimeMinutes?: number | null;
+}
+
 export interface AthleteProfileSnapshot {
   goal?: string | null;
-  events?: Array<{ name: string; date?: string | null }> | null;
+  events?: SnapshotEvent[] | null;
   training_days_per_week?: number | null;
   session_length_minutes?: number | null;
   preferred_split?: string | null;
@@ -14,12 +21,11 @@ function sameStringSet(a?: string[] | null, b?: string[] | null): boolean {
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
-export function sameEvents(
-  a?: Array<{ name: string; date?: string | null }> | null,
-  b?: Array<{ name: string; date?: string | null }> | null
-): boolean {
-  const ea = (a ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
-  const eb = (b ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
+const eventKey = (e: SnapshotEvent) => `${e.name}|${e.date ?? ""}|${e.endDate ?? ""}|${e.finishTimeMinutes ?? ""}`;
+
+export function sameEvents(a?: SnapshotEvent[] | null, b?: SnapshotEvent[] | null): boolean {
+  const ea = (a ?? []).map(eventKey).sort();
+  const eb = (b ?? []).map(eventKey).sort();
   return ea.length === eb.length && ea.every((v, i) => v === eb[i]);
 }
 

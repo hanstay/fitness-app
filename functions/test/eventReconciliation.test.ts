@@ -95,6 +95,7 @@ describe("past events", () => {
     expect(text).toContain("NOT targets");
     expect(text).toContain("The goal text mentions Hyrox Singapore, which is already done.");
     expect(formatPastEvents([], "x")).toBe("");
+    expect(formatPastEvents([{ name: "Stage race", date: null, endDate: "2026-11-22" }])).toContain("- Stage race on 2026-11-22");
   });
 
   it("is upcoming again once its date moves to today or later", () => {

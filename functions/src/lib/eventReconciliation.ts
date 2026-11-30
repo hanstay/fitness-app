@@ -31,13 +31,18 @@ export function pastEvents<T extends DatedEvent>(events: T[] | null | undefined,
   return (events ?? []).filter((e) => isPastEvent(e, today));
 }
 
+function eventDates(event: DatedEvent): string {
+  const { date, endDate } = event;
+  return date && endDate && endDate !== date ? `${date} to ${endDate}` : (date ?? endDate ?? "an unknown date");
+}
+
 export function formatPastEvents(past: DatedEvent[], goal?: string | null): string {
   if (past.length === 0) return "";
   const lowerGoal = (goal ?? "").toLowerCase();
   const namedInGoal = past.filter((e) => lowerGoal.includes(e.name.trim().toLowerCase()));
   return [
     `Past events (already done: history only, NOT targets; do not plan toward them or list them in "events"):`,
-    ...past.map((e) => `- ${e.name} on ${e.date}${e.endDate && e.endDate !== e.date ? ` to ${e.endDate}` : ""}`),
+    ...past.map((e) => `- ${e.name} on ${eventDates(e)}`),
     ...namedInGoal.map((e) => `The goal text mentions ${e.name}, which is already done.`),
   ].join("\n");
 }
@@ -75,6 +80,7 @@ export function reconcileEvents(
     return {
       name: ge.name,
       date: ge.date ?? null,
+      ...(ge.endDate ? { endDate: ge.endDate } : {}),
       weeksOut: computeWeeksOut(ge.date, today),
       goal: match?.goal ?? `Be ready for ${ge.name}.`,
     };

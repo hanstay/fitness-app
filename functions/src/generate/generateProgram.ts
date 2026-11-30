@@ -389,6 +389,7 @@ export async function runGenerateProgram(
       changeSummary: recoveryChangeSummary(event.name, days),
       notes: [],
       keptSwaps: [],
+      inputsReadAt: activeProgram?.inputsReadAt,
     };
   };
 
@@ -523,7 +524,7 @@ export async function runGenerateProgram(
 
       const { feedbackResponses: answered, ...week } = schedule;
       feedbackResponses = answered;
-      const candidate = { ...overview, ...week, events: reconcileEvents(overview.events, [], todayStart) };
+      const candidate = { ...overview, ...week, events: reconcileEvents(overview.events, targetEvents, todayStart) };
       if (decision.mode === "advance") {
         // Moving to the next phase keeps the athlete's periodization: the
         // roadmap is carried over (only re-dated if they moved on early), not

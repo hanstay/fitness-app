@@ -365,6 +365,14 @@ describe("recovering after a passed event", () => {
     expect(passedEventToRecoverFrom(marathonBuild, events, "2026-12-14")).toEqual(events[1]);
   });
 
+  it("doesn't recover from a tune-up when the target falls shortly after the roadmap's end", () => {
+    const taper = [{ phase: "Taper", startDate: "2026-11-11", endDate: "2026-12-18" }];
+    const tuneUp = { name: "10k", date: "2026-12-01" };
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Marathon", date: "2026-12-20" }], "2026-12-03")).toBeNull();
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Marathon", endDate: "2026-12-20" }], "2026-12-03")).toBeNull();
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Next season", date: "2027-03-01" }], "2026-12-03")).toEqual(tuneUp);
+  });
+
   it("recovers from a multi-day event only once its last day has passed", () => {
     const stageRace = { name: "Stage race", date: "2026-11-14", endDate: "2026-11-16" };
     expect(passedEventToRecoverFrom(dated, [stageRace], "2026-11-16")).toBeNull();

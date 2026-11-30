@@ -89,6 +89,7 @@ const currentStateJsonSchema = {
 const eventSchema = z.object({
   name: z.string(),
   date: z.string().nullable(),
+  endDate: z.string().nullable().optional(),
   weeksOut: z.string().nullable(),
   goal: z.string(),
 });
@@ -468,12 +469,18 @@ export const memberLayerJsonSchema = {
 // fields that don't exist on raw user input) and from any per-athlete
 // fixed-session shape, since these are what a group *leader* types into the
 // create form (public/js/events-editor.js / commitments-editor.js).
+const isoDateSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d));
+
+const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
+
 export const groupEventInputSchema = z.object({
   name: z.string().min(1).max(120),
-  date: z.string().nullable(),
-  endDate: z.string().nullable().optional(),
-  finishTimeMinutes: z.number().positive().nullable().optional(),
-});
+  date: isoDateSchema.nullable(),
+  endDate: isoDateSchema.nullable().optional(),
+  finishTimeMinutes: z.number().positive().max(MAX_FINISH_TIME_MINUTES).nullable().optional(),
+}).refine((e) => !e.date || !e.endDate || e.endDate >= e.date, { message: "endDate must be on or after date.", path: ["endDate"] });
 export type GroupEventInput = z.infer<typeof groupEventInputSchema>;
 
 export const groupFixedSessionInputSchema = z.object({
