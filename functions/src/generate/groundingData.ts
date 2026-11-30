@@ -15,6 +15,7 @@ import {
   buildExerciseVocabulary, formatExerciseVocabulary, formatPrescription, PrescriptionProgram,
   hrZoneLabel, formatHrZoneLegend,
 } from "../lib/trainingLog";
+import { addDays } from "../lib/checkinFormat";
 
 export interface ActivityDoc {
   date?: string | null;
@@ -78,9 +79,9 @@ async function loadStrengthSessions(db: Firestore, uid: string): Promise<Strengt
 }
 
 /** Just the athlete's Hevy exercise names — used for each member when designing a group's shared sessions. */
-export async function loadExerciseVocabulary(db: Firestore, uid: string, max = 40): Promise<string> {
+export async function loadExerciseVocabulary(db: Firestore, uid: string, today: string, max = 40): Promise<string> {
   const sessions = await loadStrengthSessions(db, uid);
-  return formatExerciseVocabulary(buildExerciseVocabulary(sessions, new Date().toISOString().slice(0, 10), 90, max));
+  return formatExerciseVocabulary(buildExerciseVocabulary(sessions, today, 90, max));
 }
 
 /**
@@ -91,9 +92,9 @@ export async function loadExerciseVocabulary(db: Firestore, uid: string, max = 4
 export async function gatherGroundingData(
   db: Firestore,
   uid: string,
-  comparisonProgram: PrescriptionProgram | null
+  comparisonProgram: PrescriptionProgram | null,
+  today: string
 ): Promise<GroundingData> {
-  const today = new Date().toISOString().slice(0, 10);
   const [summarySnap, activitiesSnap, sessions] = await Promise.all([
     db.doc(`users/${uid}/state/summary`).get(),
     db.collection(`users/${uid}/activities`).orderBy("date", "desc").limit(40).get().catch(() => null),
@@ -130,7 +131,7 @@ export async function gatherGroundingData(
   const freshnessBlock = freshnessLines.join("\n");
 
   // ---- Activities (runs, rides, classes logged via intervals.icu).
-  const logSince = new Date(Date.now() - LOG_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const logSince = addDays(today, -LOG_DAYS);
   const activities: ActivityDoc[] = activitiesSnap
     ? activitiesSnap.docs.map((d) => d.data() as ActivityDoc).filter((a) => !a.date || a.date >= logSince)
     : [];

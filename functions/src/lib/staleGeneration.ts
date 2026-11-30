@@ -15,3 +15,7 @@ export function isStaleGeneration(createdAt: Date | null, nowMs: number, staleAf
   if (!createdAt) return false; // serverTimestamp hasn't resolved yet — too new to judge
   return nowMs - createdAt.getTime() > staleAfterMs;
 }
+
+export function isGenerationInFlight(status: unknown, startedAt: Date | null, nowMs: number): boolean {
+  return status === "generating" && startedAt != null && !isStaleGeneration(startedAt, nowMs);
+}

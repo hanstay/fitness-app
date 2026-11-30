@@ -22,6 +22,7 @@ import {
 import { SwapRecord, formatSwapsBlock, settleSwapsForUpdate, swapsStillInWeek } from "../lib/exerciseSwap";
 import { loadActiveNotes, settleNotesInTransaction } from "../feedback/notesForUpdate";
 import { planHistoryEntry } from "../lib/planHistory";
+import { localDate, validTimeZone } from "../lib/timeZone";
 
 // The week-writing calls' output, plus the answers to any feedback notes
 // (asked for only when there are notes; see withFeedback below).
@@ -286,6 +287,7 @@ export const generateProgram = onCall({ secrets: ["ANTHROPIC_API_KEY"], timeoutS
 
 export interface GenerateProgramOptions {
   force?: boolean;
+  timeZone?: string;
   // The queued run's "generating" placeholder, settled in the same commit as
   // the new program (see settleGeneration.ts).
   placeholder?: DocumentReference;
@@ -312,9 +314,10 @@ export async function runGenerateProgram(
   // session_length_minutes — genuinely optional in onboarding — is no
   // longer required just to check in.
   const summaryForSource = await db.doc(`users/${uid}/state/summary`).get();
-  const { groupId, activeProgramSource } = summaryForSource.data() ?? {};
+  const { groupId, activeProgramSource, timeZone: storedTimeZone } = summaryForSource.data() ?? {};
+  const timeZone = opts?.timeZone ?? validTimeZone(storedTimeZone);
   if (activeProgramSource === "group" && groupId) {
-    return runGenerateGroupProgram(uid, groupId, athlete, opts);
+    return runGenerateGroupProgram(uid, groupId, athlete, { ...opts, timeZone });
   }
 
   if (!athlete?.training_days_per_week || !athlete?.session_length_minutes) {
@@ -349,17 +352,17 @@ export async function runGenerateProgram(
     state: { roadmap: activeProgram?.roadmap, currentPhaseIndex: activeProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
+    timeZone,
   });
+  const today = localDate(new Date(), timeZone);
 
   // Data stored after this wasn't read, so it's still new to the check-in
   // even though the program commits later (see public/js/plan-update-readiness.js).
   const inputsReadAt = Timestamp.now();
   const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
     await gatherGroundingData(db, uid, activeProgram
-      ? { ...activeProgram, createdAtDate: createdAtMs != null ? new Date(createdAtMs).toISOString().slice(0, 10) : null }
-      : null);
-
-  const today = new Date().toISOString().slice(0, 10);
+      ? { ...activeProgram, createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null }
+      : null, today);
 
   const liftLines = (athlete.current_lifts || [])
     .map((l: { exercise: string; weight_kg: number | null; reps: number | null; date?: string }) =>

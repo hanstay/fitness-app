@@ -59,6 +59,8 @@ const placeholderExists = async (uid: string, programId: string) =>
   (await db.doc(`users/${uid}/programs/${programId}`).get()).exists;
 const forceOfLastRun = () => mockRunGenerateProgram.mock.lastCall?.[1]?.force;
 const sweep = () => sweepStaleGenerations.run({} as Parameters<typeof sweepStaleGenerations.run>[0]);
+const stallSummary = (uid: string) =>
+  db.doc(`users/${uid}/state/summary`).update({ programGenerationStartedAt: Timestamp.fromMillis(Date.now() - 60 * 60 * 1000) });
 
 beforeEach(async () => {
   await clearFirestoreEmulator();
@@ -155,10 +157,52 @@ describe("queued program generation", () => {
   });
 });
 
+describe("one generation at a time", () => {
+  it("hands back the generation already in flight instead of queuing another", async () => {
+    await seedUser("s1");
+    const first = await queue("s1");
+
+    await expect(queue("s1", { force: true })).resolves.toEqual(first);
+    expect(await programDocs("s1", "generating")).toBe(1);
+  });
+
+  it("queues one generation for near-simultaneous requests", async () => {
+    await seedUser("s2");
+
+    const [a, b] = await Promise.all([queue("s2"), queue("s2")]);
+
+    expect(a).toEqual(b);
+    expect(await programDocs("s2", "generating")).toBe(1);
+  }, 20_000);
+
+  it("lets a new request replace a stalled generation", async () => {
+    await seedUser("s3");
+    const stalled = await queue("s3");
+    await stallSummary("s3");
+
+    const next = await queue("s3");
+
+    expect(next.programId).not.toBe(stalled.programId);
+    expect((await summaryOf("s3"))?.programGenerationId).toBe(next.programId);
+  });
+
+  it("carries the athlete's time zone to the run and remembers it", async () => {
+    await seedUser("s4");
+
+    const { programId } = await queue("s4", { timeZone: "Asia/Singapore" });
+    expect((await db.doc(`users/s4/programs/${programId}`).get()).data()?.request).toEqual({ force: false, timeZone: "Asia/Singapore" });
+    expect((await summaryOf("s4"))?.timeZone).toBe("Asia/Singapore");
+
+    await deliver("s4", programId);
+    expect(mockRunGenerateProgram).toHaveBeenCalledWith("s4", expect.objectContaining({ timeZone: "Asia/Singapore" }));
+  });
+});
+
 describe("overlapping generations", () => {
   it("an older generation finishing writes its program but leaves a newer one in flight", async () => {
     await seedUser("o1");
     const older = await queue("o1");
+    await stallSummary("o1");
     const newer = await queue("o1");
 
     await deliver("o1", older.programId);
@@ -174,6 +218,7 @@ describe("overlapping generations", () => {
   it("an older generation failing doesn't mark a newer one as failed", async () => {
     await seedUser("o2");
     const older = await queue("o2");
+    await stallSummary("o2");
     await queue("o2");
     mockRunGenerateProgram.mockRejectedValueOnce(new Error("model overloaded"));
 
@@ -189,6 +234,7 @@ describe("overlapping generations", () => {
     const stalled = await queue("o3");
     const longAgo = Timestamp.fromMillis(Date.now() - 60 * 60 * 1000);
     await db.doc(`users/o3/programs/${stalled.programId}`).update({ createdAt: longAgo });
+    await stallSummary("o3");
     await queue("o3");
 
     await sweep();
@@ -276,6 +322,7 @@ describe("duplicate and concurrent runs", () => {
     await seedUser("r3");
     await runGenerateProgram("r3"); // an existing active program both runs archive
     const first = await queue("r3");
+    await stallSummary("r3");
     const second = await queue("r3");
 
     await Promise.all([deliver("r3", first.programId), deliver("r3", second.programId)]);

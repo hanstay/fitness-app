@@ -303,4 +303,52 @@ describe("group generation", () => {
     expect(history.map((h) => [h.source, h.mode, h.phase])).toEqual([["group", "full", "Base"], ["group", "advance", "Build"], ["group", "incremental", "Build"]]);
     expect(history[1].changeSummary[0]).toContain("Base → Build");
   });
+
+  it("scenario 11: two members starting the shared plan at once design it once", async () => {
+    await seedGroup("g11", ["a", "b"]);
+    await seedMember("a", "a", "g11");
+    await seedMember("b", "b", "g11");
+
+    const results = await Promise.allSettled([runGenerateProgram("a"), runGenerateProgram("b")]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "aborted" } });
+    expect(mockExtractStructuredJson.mock.calls.filter(([p]) => p.toolName === "record_group_program")).toHaveLength(1);
+    expect((await db.collection("groups/g11/programs").get()).size).toBe(1);
+    expect((await db.doc("groups/g11").get()).data()).not.toHaveProperty("programGenerationStatus");
+  }, 20_000);
+
+  it("scenario 12: a stalled shared design doesn't block the next one", async () => {
+    await seedGroup("g12", ["a", "b"], {
+      programGenerationStatus: "generating",
+      programGenerationStartedAt: Timestamp.fromMillis(Date.now() - 60 * 60 * 1000),
+      programGenerationId: "stalled",
+    });
+    await seedMember("a", "a", "g12");
+    await seedMember("b", "b", "g12");
+
+    await expect(runGenerateProgram("a")).resolves.toBeTruthy();
+    expect((await db.doc("groups/g12").get()).data()).not.toHaveProperty("programGenerationStatus");
+  });
+
+  it("scenario 13: today is the triggering member's date, else the leader's", async () => {
+    const todayInGroupPrompt = () =>
+      mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_group_program")?.[0].userText.match(/Today's date: (\S+)/)?.[1];
+    await seedGroup("g13", ["a", "b"]);
+    await seedMember("a", "a", "g13");
+    await seedMember("b", "b", "g13");
+
+    await runGenerateProgram("b", { timeZone: "Pacific/Pago_Pago" });
+    expect(todayInGroupPrompt()).toBe("2026-09-14");
+
+    await clearFirestoreEmulator();
+    mockExtractStructuredJson.mockClear();
+    await seedGroup("g13", ["a", "b"]);
+    await seedMember("a", "a", "g13");
+    await seedMember("b", "b", "g13");
+    await db.doc("users/a/state/summary").update({ timeZone: "Pacific/Pago_Pago" });
+
+    await runGenerateProgram("b");
+    expect(todayInGroupPrompt()).toBe("2026-09-14");
+  });
 });

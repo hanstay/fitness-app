@@ -18,6 +18,11 @@ describe("toProgramGenerationRequest", () => {
     }
   });
 
+  it("keeps a valid time zone and drops an invalid one", () => {
+    expect(toProgramGenerationRequest({ force: false, timeZone: "Asia/Singapore" })).toEqual({ force: false, timeZone: "Asia/Singapore" });
+    expect(toProgramGenerationRequest({ force: false, timeZone: "Nowhere/Land" })).toEqual({ force: false });
+  });
+
   it("drops unknown fields", () => {
     expect(toProgramGenerationRequest({ force: true, extra: "x" })).toEqual({ force: true });
   });

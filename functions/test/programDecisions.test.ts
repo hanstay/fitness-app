@@ -138,6 +138,15 @@ describe("decideRegen", () => {
     expect(decide({ roadmap: long, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-08-01") }, "2026-10-01").mode).toBe("incremental");
   });
 
+  it("judges the phase by the athlete's own date, not UTC's", () => {
+    const state = { roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") };
+    const justAfterMidnightInSingapore = new Date("2026-11-15T16:26:00Z");
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: justAfterMidnightInSingapore }).mode)
+      .toBe("incremental");
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: justAfterMidnightInSingapore, timeZone: "Asia/Singapore" }))
+      .toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
+  });
+
   it("designs the next plan once every phase is complete", () => {
     expect(decide({ roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") }, "2026-11-20"))
       .toMatchObject({ mode: "full", targetPhaseIndex: 3 });
