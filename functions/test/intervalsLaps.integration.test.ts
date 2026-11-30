@@ -9,10 +9,13 @@ const activity = (id: number, icu_lap_count?: number) =>
   ({ id, start_date_local: "2026-10-10T07:00:00", type: "Run", name: `Run ${id}`, ...(icu_lap_count ? { icu_lap_count } : {}) });
 
 let activities: object[] = [];
-let lapResponses: Record<string, { status: number; body?: unknown }> = {};
+type LapResponse = { status: number; body?: unknown } | ((init: RequestInit) => Promise<unknown>);
+let lapResponses: Record<string, LapResponse> = {};
 let fetchMock: ReturnType<typeof vi.fn>;
 
-const lapUrls = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /\/activity\/[^/]+\/intervals/.test(url));
+const isLapUrl = (url: unknown) => /\/activity\/[^/]+\/intervals/.test(String(url));
+const lapCalls = () => fetchMock.mock.calls.filter(([url]) => isLapUrl(url));
+const lapUrls = () => lapCalls().map(([url]) => String(url));
 const storedActivity = async (id: number) => (await db.doc(`users/${UID}/activities/${id}`).get()).data();
 
 beforeEach(async () => {
@@ -20,10 +23,11 @@ beforeEach(async () => {
   await db.doc(`users/${UID}/state/summary`).set({ integrationsStatus: { intervalsIcu: { connected: true } } });
   activities = [];
   lapResponses = {};
-  fetchMock = vi.fn(async (url: string) => {
+  fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     const lapMatch = url.match(/\/activity\/([^/]+)\/intervals/);
     if (lapMatch) {
       const res = lapResponses[decodeURIComponent(lapMatch[1])] ?? { status: 404 };
+      if (typeof res === "function") return res(init);
       return { ok: res.status < 400, status: res.status, json: async () => res.body };
     }
     return {
@@ -35,6 +39,9 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+const rejectOnAbort = (init: RequestInit) =>
+  new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
 
 const threeLaps = {
   icu_intervals: [
@@ -120,5 +127,69 @@ describe("intervals.icu lap sync", () => {
       { durationS: null, distanceM: null, avgHr: null, maxHr: null },
       { durationS: null, distanceM: null, avgHr: 140, maxHr: null },
     ]);
+  });
+
+  it.each([
+    ["a network error", () => Promise.reject(new TypeError("fetch failed"))],
+    ["a timeout", () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"))],
+    ["an empty body", { status: 200, body: {} }],
+    ["icu_intervals that is not an array", { status: 200, body: { icu_intervals: "nope" } }],
+    ["a null body", { status: 200, body: null }],
+    ["no laps", { status: 200, body: { icu_intervals: [] } }],
+  ] as Array<[string, LapResponse]>)("commits the activity without laps after %s, and retries next sync", async (_, response) => {
+    activities = [activity(1, 3)];
+    lapResponses["1"] = response;
+
+    expect(await syncIntervalsActivitiesForUser(UID, "token")).toMatchObject({ activitiesSynced: 1, newActivities: 1 });
+    const stored = await storedActivity(1);
+    expect(stored).toMatchObject({ type: "Run", name: "Run 1" });
+    expect(stored?.laps).toBeUndefined();
+
+    fetchMock.mockClear();
+    lapResponses["1"] = { status: 200, body: threeLaps };
+    await syncIntervalsActivitiesForUser(UID, "token");
+    expect(lapUrls()).toHaveLength(1);
+    expect((await storedActivity(1))?.laps).toHaveLength(3);
+  });
+
+  it("gives every lap fetch an abort signal", async () => {
+    activities = [activity(1, 3), activity(2, 3)];
+    lapResponses["1"] = { status: 200, body: threeLaps };
+    lapResponses["2"] = { status: 200, body: threeLaps };
+
+    await syncIntervalsActivitiesForUser(UID, "token");
+    expect(lapCalls()).toHaveLength(2);
+    for (const [, init] of lapCalls()) expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("stops fetching laps at the deadline, commits every activity, and fetches the skipped laps next sync", async () => {
+    activities = [1, 2, 3, 4, 5, 6].map((id) => activity(id, 3));
+    for (const id of ["1", "2", "3", "4", "5", "6"]) lapResponses[id] = rejectOnAbort;
+
+    const started = Date.now();
+    expect(await syncIntervalsActivitiesForUser(UID, "token", 42, 50)).toMatchObject({ activitiesSynced: 6, newActivities: 6 });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(lapUrls()).toHaveLength(4);
+    for (const id of [1, 2, 3, 4, 5, 6]) expect((await storedActivity(id))?.laps).toBeUndefined();
+
+    fetchMock.mockClear();
+    for (const id of ["1", "2", "3", "4", "5", "6"]) lapResponses[id] = { status: 200, body: threeLaps };
+    await syncIntervalsActivitiesForUser(UID, "token");
+    expect(lapUrls()).toHaveLength(6);
+    for (const id of [1, 2, 3, 4, 5, 6]) expect((await storedActivity(id))?.laps).toHaveLength(3);
+  });
+
+  it("stores at most 100 laps", async () => {
+    activities = [activity(1, 120)];
+    lapResponses["1"] = {
+      status: 200,
+      body: { icu_intervals: Array.from({ length: 120 }, (_, i) => ({ elapsed_time: i + 1 })) },
+    };
+
+    await syncIntervalsActivitiesForUser(UID, "token");
+    const laps = (await storedActivity(1))?.laps;
+    expect(laps).toHaveLength(100);
+    expect(laps[0]).toEqual({ durationS: 1, distanceM: null, avgHr: null, maxHr: null });
+    expect(laps[99]).toEqual({ durationS: 100, distanceM: null, avgHr: null, maxHr: null });
   });
 });

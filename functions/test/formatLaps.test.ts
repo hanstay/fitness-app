@@ -19,18 +19,21 @@ describe("formatLaps", () => {
   });
 
   it("skips laps with nothing to show and keeps the original lap numbers", () => {
-    const out = formatLaps([lap(60, null, null, null), lap(null, null, null, null), lap(0, 0, null, null), lap(90, null, 140, null)]);
-    expect(out).toBe("laps: 1) 1:00; 4) 1:30 HR 140");
-    expect(out).not.toMatch(/(^|; |: )[23]\)/);
+    expect(formatLaps([lap(60, null, null, null), lap(null, null, null, null), lap(0, 0, null, null), lap(90, null, 140, null)]))
+      .toBe("laps: 1) 1:00; 4) 1:30 HR 140");
   });
 
   it("prints at most 30 laps and counts the rest", () => {
     const laps = Array.from({ length: 52 }, (_, i) => lap(60 + i, null, null, null));
+    const printed = Array.from({ length: 30 }, (_, i) => `${i + 1}) 1:${String(i).padStart(2, "0")}`);
+    expect(formatLaps(laps)).toBe(`laps: ${printed.join("; ")}; +22 more`);
+  });
+
+  it("caps at 30 printed laps and counts only non-empty laps in the rest", () => {
+    const laps = Array.from({ length: 50 }, (_, i) => (i % 5 === 4 ? lap(null, null, null, null) : lap(60 + i, null, null, null)));
     const out = formatLaps(laps);
-    expect(out).toContain("30) 1:29");
-    expect(out).not.toContain("31)");
-    expect(out).toMatch(/\+22 more$/);
-    expect(out.match(/\d+\)/g)).toHaveLength(30);
+    expect(out.split("; ")).toHaveLength(31);
+    expect(out.split("; ").slice(-4).join("; ")).toBe("34) 1:33; 36) 1:35; 37) 1:36; +10 more");
   });
 
   it("prints no '+N more' when 30 laps or fewer", () => {

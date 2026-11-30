@@ -312,21 +312,27 @@ export interface ActivityLap {
   maxHr: number | null;
 }
 
+const MAX_PRINTED_LAPS = 30;
+
 function formatLapDuration(seconds: number): string {
   const s = Math.round(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** "laps: 1) 4:30 1000m HR 165/172; 2) 2:10 HR 170/178" — the watch's laps, one entry per lap. */
-export function formatLaps(laps: ActivityLap[]): string {
-  const entries = laps.map((lap, i) => {
-    const bits = [`${i + 1})`];
-    if (lap.durationS) bits.push(formatLapDuration(lap.durationS));
-    if (lap.distanceM && lap.distanceM > 0) bits.push(`${lap.distanceM}m`);
-    if (lap.avgHr && lap.maxHr) bits.push(`HR ${lap.avgHr}/${lap.maxHr}`);
-    else if (lap.avgHr) bits.push(`HR ${lap.avgHr}`);
-    else if (lap.maxHr) bits.push(`HR max ${lap.maxHr}`);
-    return bits.join(" ");
-  });
-  return `laps: ${entries.join("; ")}`;
+function formatLap(lap: ActivityLap | null | undefined, number: number): string | null {
+  const bits: string[] = [];
+  if (lap?.durationS) bits.push(formatLapDuration(lap.durationS));
+  if (lap?.distanceM && lap.distanceM > 0) bits.push(`${lap.distanceM}m`);
+  if (lap?.avgHr && lap.maxHr) bits.push(`HR ${lap.avgHr}/${lap.maxHr}`);
+  else if (lap?.avgHr) bits.push(`HR ${lap.avgHr}`);
+  else if (lap?.maxHr) bits.push(`HR max ${lap.maxHr}`);
+  return bits.length ? `${number}) ${bits.join(" ")}` : null;
+}
+
+export function formatLaps(laps: ActivityLap[] | null | undefined): string {
+  const entries = (laps ?? []).map((lap, i) => formatLap(lap, i + 1)).filter((entry): entry is string => entry !== null);
+  if (!entries.length) return "";
+  const printed = entries.slice(0, MAX_PRINTED_LAPS);
+  const remaining = entries.length - printed.length;
+  return `laps: ${[...printed, ...(remaining ? [`+${remaining} more`] : [])].join("; ")}`;
 }

@@ -10,6 +10,8 @@ const BASE = "https://intervals.icu/api/v1";
 const SELF = "0";
 const MAX_LAPS = 100;
 const LAP_FETCH_CONCURRENCY = 4;
+const LAP_FETCH_TIMEOUT_MS = 8_000;
+const LAP_PHASE_DEADLINE_MS = 25_000;
 
 function authHeader(accessToken: string): Record<string, string> {
   return { Authorization: `Bearer ${accessToken}` };
@@ -62,10 +64,16 @@ function toLap(interval: unknown): ActivityLap {
   };
 }
 
-/** The activity's laps, or null when they couldn't be fetched — a lap fetch never fails the sync. */
-async function fetchLaps(activityId: string | number, headers: Record<string, string>): Promise<ActivityLap[] | null> {
+async function fetchLaps(
+  activityId: string | number,
+  headers: Record<string, string>,
+  deadline: AbortSignal
+): Promise<ActivityLap[] | null> {
   try {
-    const res = await fetch(`${BASE}/activity/${encodeURIComponent(String(activityId))}/intervals`, { headers });
+    const res = await fetch(`${BASE}/activity/${encodeURIComponent(String(activityId))}/intervals`, {
+      headers,
+      signal: AbortSignal.any([AbortSignal.timeout(LAP_FETCH_TIMEOUT_MS), deadline]),
+    });
     if (!res.ok) return null;
     const body = (await res.json()) as { icu_intervals?: unknown } | null;
     if (!Array.isArray(body?.icu_intervals)) return null;
@@ -77,14 +85,17 @@ async function fetchLaps(activityId: string | number, headers: Record<string, st
 
 async function fetchLapsByActivity(
   activities: IntervalsActivity[],
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  deadlineMs: number
 ): Promise<Map<string, ActivityLap[]>> {
   const laps = new Map<string, ActivityLap[]>();
   const queue = [...activities];
+  const deadline = AbortSignal.timeout(deadlineMs);
   const worker = async () => {
-    for (let a = queue.shift(); a; a = queue.shift()) {
-      const fetched = await fetchLaps(a.id, headers);
-      if (fetched) laps.set(String(a.id), fetched);
+    while (queue.length && !deadline.aborted) {
+      const a = queue.shift()!;
+      const fetched = await fetchLaps(a.id, headers, deadline);
+      if (fetched?.length) laps.set(String(a.id), fetched);
     }
   };
   await Promise.all(Array.from({ length: LAP_FETCH_CONCURRENCY }, worker));
@@ -100,7 +111,8 @@ async function fetchLapsByActivity(
 export async function syncIntervalsActivitiesForUser(
   uid: string,
   accessToken: string,
-  days = 42
+  days = 42,
+  lapPhaseDeadlineMs = LAP_PHASE_DEADLINE_MS
 ): Promise<{ activitiesSynced: number; newActivities: number; wellness: { ctl: number; atl: number; tsb: number; asOf: string } | null }> {
   const db = getFirestore();
   const newest = new Date().toISOString().slice(0, 10);
@@ -135,11 +147,12 @@ export async function syncIntervalsActivitiesForUser(
 
   const storedLaps = (i: number): ActivityLap[] | null => {
     const laps = existing.get(refs[i].path)?.laps;
-    return Array.isArray(laps) ? laps : null;
+    return Array.isArray(laps) && laps.length ? laps : null;
   };
   const fetchedLaps = await fetchLapsByActivity(
     activities.filter((a, i) => (a.icu_lap_count ?? 0) >= 2 && !storedLaps(i)),
-    headers
+    headers,
+    lapPhaseDeadlineMs
   );
 
   const batch = db.batch();
