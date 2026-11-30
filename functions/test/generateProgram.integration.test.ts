@@ -1,7 +1,7 @@
 // Emulator-backed: the personal (non-group) path of runGenerateProgram —
 // full-vs-incremental branching and mergeIncrementalSessions — with only the
 // LLM boundary mocked. See functions/test/README.md for how to run this.
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { defaultFixtureResponse } from "./fixtures/llmFixtures";
@@ -386,5 +386,29 @@ describe("feedback notes and exercise swaps in a weekly update", () => {
     const program = (await db.doc(`users/f3/programs/${result.programId}`).get()).data()!;
     expect(program.swaps).toHaveLength(1);
     expect(program.feedbackResponses).toHaveLength(1);
+  });
+});
+
+describe("whose date is today", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-15T11:00:00Z") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["the request's zone over the stored one", "Pacific/Kiritimati", "Etc/GMT+12", "2026-09-16"],
+    ["the stored zone without one on the request", undefined, "Etc/GMT+12", "2026-09-14"],
+    ["UTC when the stored zone is invalid", undefined, "Mars/Olympus", "2026-09-15"],
+    ["UTC with no zone at all", undefined, undefined, "2026-09-15"],
+  ])("uses %s", async (_, requestZone, storedZone, today) => {
+    await seedUser("tz");
+    if (storedZone) await db.doc("users/tz/state/summary").update({ timeZone: storedZone });
+
+    await runGenerateProgram("tz", requestZone ? { timeZone: requestZone } : undefined);
+
+    const prompt = mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_program_overview")?.[0].userText;
+    expect(prompt).toContain(`Today's date: ${today}`);
   });
 });

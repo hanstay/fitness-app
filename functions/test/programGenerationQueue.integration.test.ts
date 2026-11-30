@@ -198,6 +198,64 @@ describe("one generation at a time", () => {
   });
 });
 
+describe("the athlete's time zone", () => {
+  it.each([
+    ["an unknown zone", "Mars/Olympus"],
+    ["a non-string", 8],
+    ["an overlong string", "x".repeat(65)],
+    ["null", null],
+  ])("ignores %s on the request, keeping the stored zone", async (_, timeZone) => {
+    await seedUser("z1", athlete, { timeZone: "Asia/Singapore" });
+
+    const { programId } = await queue("z1", { timeZone });
+
+    expect((await db.doc(`users/z1/programs/${programId}`).get()).data()?.request).toEqual({ force: false });
+    expect((await summaryOf("z1"))?.timeZone).toBe("Asia/Singapore");
+    await deliver("z1", programId);
+    expect(mockRunGenerateProgram.mock.lastCall?.[1]).not.toHaveProperty("timeZone");
+  });
+
+  it("stores no zone when the request's isn't valid and none was stored", async () => {
+    await seedUser("z2");
+
+    await queue("z2", { timeZone: "Mars/Olympus" });
+
+    expect(await summaryOf("z2")).not.toHaveProperty("timeZone");
+  });
+
+  it("replaces the stored zone with a valid one from the request", async () => {
+    await seedUser("z3", athlete, { timeZone: "Asia/Singapore" });
+
+    await queue("z3", { timeZone: "europe/london" });
+
+    expect((await summaryOf("z3"))?.timeZone).toBe("Europe/London");
+  });
+});
+
+describe("a group member who loses the shared design", () => {
+  it("ends their queued run with an error instead of leaving it generating", async () => {
+    await db.doc("groups/grp").set({
+      leaderUid: "lead", memberUids: ["lead", "m1"], name: "Test Group", goal: "Train together",
+      events: [], daysPerWeek: 4, fixedSessions: [],
+      programGenerationStatus: "generating", programGenerationStartedAt: Timestamp.now(), programGenerationId: "lead-run",
+    });
+    await seedUser("lead", athlete, { activeProgramSource: "group", groupId: "grp" });
+    await seedUser("m1", athlete, { activeProgramSource: "group", groupId: "grp" });
+
+    const { programId } = await queue("m1");
+    await deliver("m1", programId);
+
+    const summary = await summaryOf("m1");
+    expect(summary?.programGenerationStatus).toBe("error");
+    expect(summary?.programGenerationError).toBe("Another member is already updating your group's plan. Please update yours once it's ready.");
+    expect(summary).not.toHaveProperty("programGenerationStartedAt");
+    expect(await placeholderExists("m1", programId)).toBe(false);
+    expect(await programDocs("m1", "generating")).toBe(0);
+    expect((await db.doc("groups/grp").get()).get("programGenerationId")).toBe("lead-run");
+    expect((await db.doc("groups/grp/members/m1").get()).exists).toBe(false);
+  });
+});
+
 describe("overlapping generations", () => {
   it("an older generation finishing writes its program but leaves a newer one in flight", async () => {
     await seedUser("o1");

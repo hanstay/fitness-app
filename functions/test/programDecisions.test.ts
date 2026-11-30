@@ -147,6 +147,30 @@ describe("decideRegen", () => {
       .toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
   });
 
+  it.each([
+    ["Asia/Singapore", "2026-09-28T15:59:59Z", "incremental"],
+    ["Asia/Singapore", "2026-09-28T16:00:00Z", "advance"],
+    ["America/Los_Angeles", "2026-09-29T06:59:59Z", "incremental"],
+    ["America/Los_Angeles", "2026-09-29T07:00:00Z", "advance"],
+    ["Pacific/Kiritimati", "2026-09-28T09:59:59Z", "incremental"],
+    ["Pacific/Kiritimati", "2026-09-28T10:00:00Z", "advance"],
+    ["Etc/GMT+12", "2026-09-29T11:59:59Z", "incremental"],
+    ["Etc/GMT+12", "2026-09-29T12:00:00Z", "advance"],
+  ])("ends Base at local midnight after its endDate in %s (%s is %s)", (timeZone, instant, mode) => {
+    const state = { roadmap: dated, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-09-01") };
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: new Date(instant), timeZone }).mode)
+      .toBe(mode);
+  });
+
+  it.each([
+    ["2026-09-28T23:59:59Z", "incremental"],
+    ["2026-09-29T00:00:00Z", "advance"],
+  ])("ends Base at UTC midnight without a zone (%s is %s)", (instant, mode) => {
+    const state = { roadmap: dated, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-09-01") };
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: new Date(instant) }).mode)
+      .toBe(mode);
+  });
+
   it("designs the next plan once every phase is complete", () => {
     expect(decide({ roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") }, "2026-11-20"))
       .toMatchObject({ mode: "full", targetPhaseIndex: 3 });
