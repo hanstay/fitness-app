@@ -17,10 +17,12 @@ import {
   decideRegen, groupStructuralChange, roadmapForAdvance, buildContinuationText, normalizeRoadmap, AthleteProfileSnapshot,
   REBUILD_CHANGE_NOTE,
 } from "../lib/programDecisions";
+import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
+import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
+import { planRecovery } from "./recoveryPlan";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
 import type { PrescriptionProgram } from "../lib/trainingLog";
 import { applySessionLoads } from "../lib/sessionLoads";
-import { reconcileEvents } from "../lib/eventReconciliation";
 import { normalizeWeek } from "../lib/programMerge";
 import { commitProgramGeneration } from "./settleGeneration";
 import { planHistoryEntry } from "../lib/planHistory";
@@ -133,11 +135,13 @@ Call the tool with the complete personal layer; do not respond in prose.`;
 // actually train together."
 function buildGroupProfileText(
   memberAthletes: Record<string, AthleteProfileSnapshotFull>,
-  memberVocabularies: Record<string, string>
+  memberVocabularies: Record<string, string>,
+  today: string
 ): string {
   return Object.entries(memberAthletes)
     .map(([uid, a], i) => {
-      const eventLines = (a.events || []).map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n") || "  none listed";
+      const eventLines = upcomingEvents(a.events, today).map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n") || "  none listed";
+      const pastLines = pastEvents(a.events, today).map((e) => `  - ${e.name} on ${e.date}`);
       return [
         `Member ${i + 1} (uid ${uid}):`,
         `  Equipment: ${(a.equipment || []).join(", ") || "assume standard commercial gym"}`,
@@ -145,6 +149,7 @@ function buildGroupProfileText(
         `  Injuries/constraints: ${a.injuries_constraints || "none reported"}`,
         `  Own target events (only used for "events" if the group stated none at all — see instructions):`,
         eventLines,
+        ...(pastLines.length ? [`  Own past events (already done: history only, not targets):`, ...pastLines] : []),
         `  Exercise names they log in Hevy (most used first):`,
         (memberVocabularies[uid] ?? "none logged yet").split("\n").map((l) => `  ${l}`).join("\n"),
       ].join("\n");
@@ -192,9 +197,13 @@ async function storedTimeZone(db: Firestore, uid: string | null): Promise<string
 }
 
 function buildGroupContextText(group: GroupInfo, today: string): string {
-  const eventLines = group.events.length
-    ? group.events.map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n")
-    : "  none stated — infer from members' own profiles if they agree, else keep the plan open-ended";
+  const targetEvents = upcomingEvents(group.events, today);
+  const pastEventsText = formatPastEvents(pastEvents(group.events, today), group.goal);
+  const eventLines = targetEvents.length
+    ? targetEvents.map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n")
+    : group.events.length
+      ? "  none upcoming"
+      : "  none stated — infer from members' own profiles if they agree, else keep the plan open-ended";
   const fixedLines = group.fixedSessions.length
     ? group.fixedSessions.map((s) => `  - ${s.day}: ${s.activity}`).join("\n")
     : "  none";
@@ -204,6 +213,7 @@ function buildGroupContextText(group: GroupInfo, today: string): string {
     `Group's stated goal (from the group leader): ${group.goal}`,
     `Group's target event(s):`,
     eventLines,
+    pastEventsText || null,
     `Group's shared training days/week: ${group.daysPerWeek} — schedule EXACTLY this many training days`,
     `Group's shared fixed weekly sessions (already committed, part of the days/week above):`,
     fixedLines,
@@ -277,6 +287,10 @@ export async function runGenerateGroupProgram(
     activeGroupProgram?.blockStartedAt?.toMillis?.() ?? activeGroupProgram?.createdAt?.toMillis?.() ?? null;
   // Older shared weeks can say "Mon" or "Day 1" — see generateProgram.ts.
   const existingWeek = activeGroupProgram ? normalizeWeek(activeGroupProgram) : null;
+  const groupToday = localDate(new Date(), groupTimeZone);
+  const recovery = activeGroupProgram
+    ? await planRecovery(db, group.leaderUid ?? uid, activeGroupProgram.roadmap, group.events, groupToday)
+    : null;
   const decision = decideRegen({
     hasActiveProgram: activeGroupProgram != null,
     structuralChange: activeGroupProgram != null && groupStructuralChange({
@@ -287,9 +301,10 @@ export async function runGenerateGroupProgram(
     state: { roadmap: activeGroupProgram?.roadmap, currentPhaseIndex: activeGroupProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
+    recovery: recovery && { eventDate: recovery.event.date, days: recovery.days },
     timeZone: groupTimeZone,
   });
-  const groupToday = localDate(new Date(), groupTimeZone);
+  const groupTodayStart = new Date(`${groupToday}T00:00:00Z`);
 
   let sharedProgram: ProgramSharedOutput;
   let groupProgramRef = activeGroupProgramDoc?.ref ?? null;
@@ -297,40 +312,56 @@ export async function runGenerateGroupProgram(
   if (decision.mode !== "incremental") {
     const claimId = await claimGroupGeneration(groupId, activeGroupProgramDoc?.id ?? null);
     try {
-      const groupContextText = buildGroupContextText(group, groupToday);
-      const memberVocabularies = Object.fromEntries(
-        await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
-      );
-      const groupProfileText = buildGroupProfileText(memberAthletes, memberVocabularies);
-      // Where the group is in its existing plan: for "advance", the fixed
-      // roadmap and the phase to program; for a redesign, where to continue from.
-      const continuationText = activeGroupProgram
-        ? buildContinuationText({
-            mode: decision.mode,
-            roadmap: activeGroupProgram.roadmap,
-            targetIndex: decision.targetPhaseIndex ?? 0,
-            reason: decision.reason,
-          })
-        : "";
-      const overview = await extractStructuredJson({
-        system: GROUP_SYSTEM_PROMPT,
-        userText: `${groupContextText}\n\nGroup members:\n\n${groupProfileText}${
-          continuationText ? `\n\n${continuationText}` : ""
-        }\n\nGenerate the shared program structure.`,
-        toolName: "record_group_program",
-        toolDescription: "Record the group's shared training program structure.",
-        inputSchema: programSharedJsonSchema,
-        validator: programSharedSchema,
-        maxTokens: 8000,
-      });
-      // Which events appear and their weeksOut are enforced in code, not left
-      // to the model — see eventReconciliation.ts for why.
-      sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events, new Date(`${groupToday}T00:00:00Z`)) };
-      if (decision.mode === "advance") {
-        // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
-        sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, groupToday);
-      } else if (decision.mode === "rebuild") {
-        sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
+      if (decision.mode === "recover") {
+        const { event, days } = recovery!;
+        sharedProgram = programSharedSchema.parse(recoveryProgram({
+          event,
+          days,
+          previousRoadmap: activeGroupProgram!.roadmap,
+          events: reconcileEvents(activeGroupProgram!.events ?? [], group.events, groupTodayStart),
+          schedule: {
+            daysPerWeek: group.daysPerWeek,
+            sessionLengthMinutes: memberAthletes[group.leaderUid ?? uid]?.session_length_minutes,
+            fixedSessions: group.fixedSessions,
+          },
+        }));
+      } else {
+        const groupContextText = buildGroupContextText(group, groupToday);
+        const memberVocabularies = Object.fromEntries(
+          await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
+        );
+        const groupProfileText = buildGroupProfileText(memberAthletes, memberVocabularies, groupToday);
+        // Where the group is in its existing plan: for "advance", the fixed
+        // roadmap and the phase to program; for a redesign, where to continue from.
+        const continuationText = activeGroupProgram
+          ? buildContinuationText({
+              mode: decision.mode,
+              roadmap: activeGroupProgram.roadmap,
+              targetIndex: decision.targetPhaseIndex ?? 0,
+              reason: decision.reason,
+              hasUpcomingEvent: upcomingEvents(group.events, groupToday).length > 0,
+            })
+          : "";
+        const overview = await extractStructuredJson({
+          system: GROUP_SYSTEM_PROMPT,
+          userText: `${groupContextText}\n\nGroup members:\n\n${groupProfileText}${
+            continuationText ? `\n\n${continuationText}` : ""
+          }\n\nGenerate the shared program structure.`,
+          toolName: "record_group_program",
+          toolDescription: "Record the group's shared training program structure.",
+          inputSchema: programSharedJsonSchema,
+          validator: programSharedSchema,
+          maxTokens: 8000,
+        });
+        // Which events appear and their weeksOut are enforced in code, not left
+        // to the model — see eventReconciliation.ts for why.
+        sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events, groupTodayStart) };
+        if (decision.mode === "advance") {
+          // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
+          sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, groupToday);
+        } else if (decision.mode === "rebuild") {
+          sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
+        }
       }
 
       const batch = db.batch();
@@ -365,7 +396,9 @@ export async function runGenerateGroupProgram(
   const sharedWeekEditedAtMs: number | undefined = decision.mode === "incremental"
     ? activeGroupProgram?.weekEditedAt?.toMillis?.()
     : undefined;
-  const currentPhaseIndex = decision.mode === "advance" ? decision.targetPhaseIndex! : decision.mode === "full" ? 0 : decision.fromPhaseIndex ?? 0;
+  const currentPhaseIndex = decision.mode === "advance" || decision.mode === "recover"
+    ? decision.targetPhaseIndex!
+    : decision.mode === "full" ? 0 : decision.fromPhaseIndex ?? 0;
 
   // Stage B: this member's own layer, grounded in their own data, against
   // the (possibly just-regenerated) shared skeleton.
@@ -451,7 +484,9 @@ export async function runGenerateGroupProgram(
       ]
     : decision.mode === "rebuild"
       ? [REBUILD_CHANGE_NOTE, ...(memberLayer.currentState?.highlights ?? [])]
-      : undefined;
+      : decision.mode === "recover"
+        ? [...recoveryChangeSummary(recovery!.event.name, recovery!.days), ...(memberLayer.currentState?.highlights ?? [])]
+        : undefined;
 
   // Stored on the member doc (program.html's "What changed" box reads it
   // there); set() replaces the whole doc, so a later run without one clears it.

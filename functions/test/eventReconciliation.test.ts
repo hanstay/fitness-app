@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeWeeksOut, reconcileEvents } from "../src/lib/eventReconciliation";
+import { computeWeeksOut, reconcileEvents, formatPastEvents, pastEvents, isPastEvent } from "../src/lib/eventReconciliation";
 
 describe("computeWeeksOut", () => {
   const today = new Date("2026-08-24T00:00:00Z");
@@ -73,5 +73,32 @@ describe("reconcileEvents", () => {
     expect(result.map((e) => e.name)).toEqual(llmEvents.map((e) => e.name));
     expect(result[0].weeksOut).toBe("~14 weeks");
     expect(result[0].goal).toBe(llmEvents[0].goal);
+  });
+});
+
+describe("past events", () => {
+  const today = new Date("2026-11-30T00:00:00Z");
+  const events = [
+    { name: "Hyrox Singapore", date: "2026-11-22" },
+    { name: "Trail Marathon", date: "2027-01-16" },
+  ];
+
+  it("drops past events from the targets and their weeksOut", () => {
+    expect(reconcileEvents([], events, today).map((e) => e.name)).toEqual(["Trail Marathon"]);
+    const llm = events.map((e) => ({ ...e, weeksOut: "~0 weeks", goal: "g" }));
+    expect(reconcileEvents(llm, [], today).map((e) => e.name)).toEqual(["Trail Marathon"]);
+  });
+
+  it("tells the coach a past event is done, including when the goal names it", () => {
+    const text = formatPastEvents(pastEvents(events, "2026-11-30"), "Sub-90 at Hyrox Singapore");
+    expect(text).toContain("- Hyrox Singapore on 2026-11-22");
+    expect(text).toContain("NOT targets");
+    expect(text).toContain("The goal text mentions Hyrox Singapore, which is already done.");
+    expect(formatPastEvents([], "x")).toBe("");
+  });
+
+  it("is upcoming again once its date moves to today or later", () => {
+    expect(isPastEvent({ name: "Hyrox", date: "2026-11-30" }, "2026-11-30")).toBe(false);
+    expect(isPastEvent({ name: "Hyrox", date: null }, "2026-11-30")).toBe(false);
   });
 });

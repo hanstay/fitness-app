@@ -4,6 +4,8 @@
 // design this implements.
 
 import { localDate } from "./timeZone";
+import { addDays } from "./checkinFormat";
+import { DatedEvent, pastEvents } from "./eventReconciliation";
 
 export interface AthleteProfileSnapshot {
   goal?: string | null;
@@ -145,10 +147,12 @@ export function inferBlockStart(
  * - "advance": move to the next phase of the EXISTING roadmap — the roadmap
  *   (the athlete's periodization) is kept as-is; only the week and the
  *   phase's coaching guidance are rewritten for the new phase.
+ * - "recover": a target event has passed with no roadmap phase after it —
+ *   a code-built recovery phase is added after the event (see recovery.ts).
  * - "full": design a new plan — no plan yet, the goal/events/schedule
  *   changed, or every phase of the roadmap is done.
  */
-export type RegenMode = "full" | "advance" | "rebuild" | "incremental";
+export type RegenMode = "full" | "advance" | "rebuild" | "incremental" | "recover";
 
 /** Leads a "rebuild"'s changelog, so the athlete sees why their week changed. */
 export const REBUILD_CHANGE_NOTE = "Your week has been laid out on weekdays so it lines up with your calendar.";
@@ -170,15 +174,20 @@ export function decideRegen(params: {
   force: boolean;
   /** Every day of the active program's week names a weekday (normalizeWeek in programMerge.ts). */
   weekReadable: boolean;
+  /** The passed event to recover from and how long for (see passedEventToRecoverFrom, recoveryLengthDays). */
+  recovery?: { eventDate: string; days: number } | null;
   now?: Date;
   timeZone?: string;
 }): RegenDecision {
-  const { hasActiveProgram, structuralChange, state, force, weekReadable, now = new Date(), timeZone } = params;
+  const { hasActiveProgram, structuralChange, state, force, weekReadable, recovery, now = new Date(), timeZone } = params;
   if (!hasActiveProgram) return { mode: "full", reason: "no plan yet", fromPhaseIndex: null, targetPhaseIndex: null };
 
   const today = localDate(now, timeZone);
   const roadmap = state.roadmap ?? [];
   const from = blockPhaseIndex(state, today);
+  if (recovery && !force && recovery.days > 0 && addDays(recovery.eventDate, recovery.days) >= today) {
+    return { mode: "recover", reason: "a target event has passed", fromPhaseIndex: from, targetPhaseIndex: roadmap.length };
+  }
   if (structuralChange) {
     return { mode: "full", reason: "goal, events or schedule changed", fromPhaseIndex: from, targetPhaseIndex: from };
   }
@@ -248,6 +257,43 @@ export function roadmapForAdvance<T extends RoadmapPhaseForDecision>(
     prev.dates = dateLabel(prev.startDate as string, prev.endDate);
   }
   return next;
+}
+
+/**
+ * The most recent event that has passed while the roadmap has no phase
+ * after it: on or after the last phase's start, before today. Null when
+ * the roadmap isn't dated or a later phase already follows the event.
+ */
+export function passedEventToRecoverFrom<T extends DatedEvent>(
+  roadmap: RoadmapPhaseForDecision[] | null | undefined,
+  events: T[] | null | undefined,
+  today: string
+): T | null {
+  const phases = roadmap ?? [];
+  if (!isDated(phases)) return null;
+  const lastStart = phases[phases.length - 1].startDate as string;
+  return pastEvents(events, today)
+    .filter((e) => (e.date as string) >= lastStart)
+    .reduce<T | null>((latest, e) => (!latest || (e.date as string) > (latest.date as string) ? e : latest), null);
+}
+
+/** The roadmap with a phase appended the day after the event; a last phase that ran past the event now ends on it. */
+export function roadmapWithPhaseAfterEvent<T extends RoadmapPhaseForDecision>(
+  roadmap: T[],
+  eventDate: string,
+  phase: T
+): T[] {
+  const kept = roadmap.map((p) => ({ ...p }));
+  const last = kept[kept.length - 1];
+  if (last?.startDate && last.endDate && last.endDate > eventDate) {
+    last.endDate = eventDate;
+    last.dates = dateLabel(last.startDate, eventDate);
+  }
+  return [...kept, phase];
+}
+
+export function phaseDates(startDate: string, endDate: string): { startDate: string; endDate: string; dates: string } {
+  return { startDate, endDate, dates: dateLabel(startDate, endDate) };
 }
 
 export interface ActiveProgramForDecision {
@@ -326,6 +372,7 @@ export function buildContinuationText(params: {
   roadmap: RoadmapPhaseForContinuation[] | null | undefined;
   targetIndex: number;
   reason: string;
+  hasUpcomingEvent?: boolean;
 }): string {
   const roadmap = params.roadmap ?? [];
   if (roadmap.length === 0) return "";
@@ -356,10 +403,13 @@ export function buildContinuationText(params: {
     ].join("\n");
   }
 
-  const targetLine = targetIndex >= roadmap.length
-    ? "Every phase of the previous roadmap is complete — plan the next logical block that follows it " +
-      "(e.g. the next build toward a remaining/new event, or a post-event transition), NOT a restart at Base."
-    : `The athlete is currently in "${roadmap[targetIndex].phase}" — continue from there.`;
+  const targetLine = targetIndex < roadmap.length
+    ? `The athlete is currently in "${roadmap[targetIndex].phase}" — continue from there.`
+    : params.hasUpcomingEvent === false
+      ? "Every phase of the previous roadmap is complete and no target event is coming up — plan a single " +
+        "4-week general-fitness block starting today (one dated phase), NOT a build toward a past event."
+      : "Every phase of the previous roadmap is complete — plan the next logical block that follows it " +
+        "(e.g. the next build toward a remaining/new event, or a post-event transition), NOT a restart at Base.";
   return [
     `Previous plan (REDESIGN it because ${params.reason}, but CONTINUE from where the athlete is — do not`,
     `restart the periodization from the first phase or repeat COMPLETED phases):`,

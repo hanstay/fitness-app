@@ -312,6 +312,29 @@ describe("group generation", () => {
     expect(history[1].changeSummary[0]).toContain("Base → Build");
   });
 
+  it("scenario 21: after the group's event, the shared plan recovers for a length read from the leader's data", async () => {
+    await seedGroup("g21", ["a", "b"], { events: [{ name: "Race", date: "2026-09-12" }] });
+    await seedMember("a", "a", "g21");
+    await seedMember("b", "b", "g21");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const peak = { ...fixture.roadmap[0], phase: "Peak", startDate: "2026-08-20", endDate: "2026-09-12" };
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? { ...fixture, roadmap: [peak] } : defaultFixtureResponse(params));
+    await runGenerateProgram("a");
+    mockExtractStructuredJson.mockClear();
+
+    await runGenerateProgram("b");
+
+    expect(mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName)).toEqual(["record_member_layer"]);
+    const active = (await db.collection("groups/g21/programs").where("status", "==", "active").get()).docs[0].data();
+    expect(active.currentPhaseIndex).toBe(1);
+    expect(active.roadmap[1]).toMatchObject({ phase: "Recover & Reset", startDate: "2026-09-13", endDate: "2026-09-19" });
+    expect(active.events).toEqual([]);
+    expect((await db.doc("groups/g21/members/b").get()).data()?.changeSummary?.[0]).toContain("7 days of Recover & Reset");
+  });
+
   it("scenario 11: two members starting the shared plan at once design it once", async () => {
     await seedGroup("g11", ["a", "b"]);
     await seedMember("a", "a", "g11");

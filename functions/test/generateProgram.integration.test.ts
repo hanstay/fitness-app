@@ -173,6 +173,47 @@ describe("phase transitions", () => {
     expect(p.roadmap).toEqual(datedRoadmap);
   });
 
+  it("after a passed event, builds Recover & Reset in code from the event's load and CTL", async () => {
+    const race = { name: "Hyrox Singapore", date: iso(-3) };
+    await seedUser("r1", { events: [race], fixed_sessions: [{ day: "Tuesday", activity: "Hyrox class" }] });
+    await db.doc("users/r1/state/summary").set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc("users/r1/activities/a1").set({ date: race.date, type: "Run", training_load: 82, duration_s: 5400 });
+    await db.doc("users/r1/activities/a2").set({ date: race.date, type: "Walk", training_load: 5, duration_s: 900 });
+    await db.doc("users/r1/feedbackNotes/n1").set({ tags: ["too_hard"], text: "Sore", status: "pending", createdAt: FieldValue.serverTimestamp() });
+    const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
+    await seedProgram("r1", { roadmap, currentPhaseIndex: 1, events: [{ ...race, weeksOut: "~2 weeks", goal: "Race well" }] });
+
+    const result = await runGenerateProgram("r1");
+
+    expect(toolNamesCalled()).toEqual([]);
+    const p = await activeProgram("r1");
+    expect(p.currentPhaseIndex).toBe(2);
+    expect(p.roadmap[2]).toMatchObject({ phase: "Recover & Reset", startDate: iso(-2), endDate: iso(4) });
+    expect(p.events).toEqual([]);
+    expect(p.sessions.find((s: { day: string }) => s.day === "Tuesday").label).toBe("Hyrox class (easy)");
+    expect(result.changeSummary?.[0]).toContain("7 days of Recover & Reset");
+    expect((await db.doc("users/r1/feedbackNotes/n1").get()).get("status")).toBe("pending");
+
+    mockExtractStructuredJson.mockClear();
+    await runGenerateProgram("r1");
+    expect(toolNamesCalled()).toEqual(["record_program_update"]);
+  });
+
+  it("once recovery is over with no upcoming event, plans a general-fitness block and keeps the past event as history", async () => {
+    const race = { name: "Hyrox Singapore", date: iso(-12) };
+    await seedUser("r2", { events: [race], goal: "Go sub-90 at Hyrox Singapore" });
+    const roadmap = [phase("Taper & Peak", -30, -12), { ...phase("Recover & Reset", -11, -1) }];
+    await seedProgram("r2", { roadmap, currentPhaseIndex: 1, profileSnapshot: baseAthlete({ events: [race], goal: "Go sub-90 at Hyrox Singapore" }) });
+
+    await runGenerateProgram("r2");
+
+    const overview = mockExtractStructuredJson.mock.calls.find((c) => c[0].toolName === "record_program_overview")![0];
+    expect(overview.userText).toContain(`Target events:\nnone listed\nPast events`);
+    expect(overview.userText).toContain("The goal text mentions Hyrox Singapore, which is already done.");
+    expect(overview.userText).toContain("4-week general-fitness block");
+    expect((await activeProgram("r2")).events.map((e: { name: string }) => e.name)).not.toContain("Hyrox Singapore");
+  });
+
   it("an older undated plan updated weekly still moves to its next phase after 6 weeks", async () => {
     await seedUser("p3");
     const undated = [phase("Base", null, null), phase("Build", null, null)];

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   structuralChanged, groupDetailsChanged, groupStructuralChange, decideRegen, blockPhaseIndex,
-  inferBlockStart, roadmapForAdvance, buildContinuationText, phaseIndexForDate,
+  inferBlockStart, roadmapForAdvance, buildContinuationText, phaseIndexForDate, passedEventToRecoverFrom,
 } from "../src/lib/programDecisions";
 
 const baseAthlete = {
@@ -344,5 +344,39 @@ describe("groupStructuralChange", () => {
     expect(groupStructuralChange({
       memberAthletes: { a: baseAthlete, b: partnerAthlete }, group: { ...group, daysPerWeek: 5 }, activeProgram: snapshot,
     })).toBe(true);
+  });
+});
+
+describe("recovering after a passed event", () => {
+  const raceDay = { name: "Hyrox Singapore", date: "2026-11-15" };
+
+  it("finds the passed event the roadmap has no phase after, even once its phase has ended", () => {
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-15")).toBeNull();
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-16")).toEqual(raceDay);
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-20")).toEqual(raceDay);
+    expect(passedEventToRecoverFrom(dated, [{ name: "Old race", date: "2026-08-01" }], "2026-11-20")).toBeNull();
+    expect(passedEventToRecoverFrom(undated, [raceDay], "2026-11-20")).toBeNull();
+  });
+
+  const decide = (now: string, extra: Partial<Parameters<typeof decideRegen>[0]> = {}) => decideRegen({
+    hasActiveProgram: true, structuralChange: false, force: false, weekReadable: true, now: at(now),
+    state: { roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") }, ...extra,
+  });
+
+  it("recovers instead of redesigning toward the passed event, even after a structural change", () => {
+    const recovery = { eventDate: "2026-11-15", days: 7 };
+    expect(decide("2026-11-18", { recovery })).toMatchObject({ mode: "recover", targetPhaseIndex: 3 });
+    expect(decide("2026-11-18", { recovery, structuralChange: true }).mode).toBe("recover");
+    expect(decide("2026-11-18").mode).toBe("full");
+  });
+
+  it("skips a recovery that would already be over, or that has no room before a next event", () => {
+    expect(decide("2026-11-25", { recovery: { eventDate: "2026-11-15", days: 7 } }).mode).toBe("full");
+    expect(decide("2026-11-18", { recovery: { eventDate: "2026-11-15", days: 0 } }).mode).toBe("full");
+  });
+
+  it("asks for a general-fitness block once every phase is done and no event is coming up", () => {
+    const text = buildContinuationText({ mode: "full", roadmap: dated, targetIndex: 3, reason: "r", hasUpcomingEvent: false });
+    expect(text).toContain("4-week general-fitness block");
   });
 });

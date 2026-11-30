@@ -7,7 +7,39 @@
 //      group's roadmap even once the group has its own authoritative list.
 // Pure — no Firebase dependency, unit-testable without any API call.
 import type { EventOutput } from "./schemas";
-import type { GroupEventInput } from "./schemas";
+
+export interface DatedEvent {
+  name: string;
+  date?: string | null;
+}
+
+export function isPastEvent(event: DatedEvent, today: string): boolean {
+  return !!event.date && event.date < today;
+}
+
+export function upcomingEvents<T extends DatedEvent>(events: T[] | null | undefined, today: string): T[] {
+  return (events ?? []).filter((e) => !isPastEvent(e, today));
+}
+
+export function pastEvents<T extends DatedEvent>(events: T[] | null | undefined, today: string): T[] {
+  return (events ?? []).filter((e) => isPastEvent(e, today));
+}
+
+/**
+ * Past events go to the coach as history, never as targets. The goal text is
+ * the athlete's own and is never rewritten: when it names a past event, the
+ * coach is told that event is done.
+ */
+export function formatPastEvents(past: DatedEvent[], goal?: string | null): string {
+  if (past.length === 0) return "";
+  const lowerGoal = (goal ?? "").toLowerCase();
+  const namedInGoal = past.filter((e) => lowerGoal.includes(e.name.trim().toLowerCase()));
+  return [
+    `Past events (already done: history only, NOT targets; do not plan toward them or list them in "events"):`,
+    ...past.map((e) => `- ${e.name} on ${e.date}`),
+    ...namedInGoal.map((e) => `The goal text mentions ${e.name}, which is already done.`),
+  ].join("\n");
+}
 
 /** Whole-number weeks between today and the event date; null if the date is missing/unparseable. */
 export function computeWeeksOut(date: string | null | undefined, today: Date = new Date()): string | null {
@@ -19,7 +51,8 @@ export function computeWeeksOut(date: string | null | undefined, today: Date = n
 }
 
 /**
- * Reconciles the model's proposed events against the source of truth:
+ * Reconciles the model's proposed events against the source of truth. Past
+ * events are dropped either way: they're history, not targets.
  * - No group-stated events: keep the model's own list, but recompute every
  *   weeksOut deterministically (the "infer from members' profiles" case).
  * - Group has stated events: use ONLY those (in the group's order), matching
@@ -28,18 +61,19 @@ export function computeWeeksOut(date: string | null | undefined, today: Date = n
  */
 export function reconcileEvents(
   llmEvents: EventOutput[],
-  groupEvents: GroupEventInput[],
+  groupEvents: DatedEvent[],
   today: Date = new Date()
 ): EventOutput[] {
+  const todayIso = today.toISOString().slice(0, 10);
   if (groupEvents.length === 0) {
-    return llmEvents.map((e) => ({ ...e, weeksOut: computeWeeksOut(e.date, today) }));
+    return upcomingEvents(llmEvents, todayIso).map((e) => ({ ...e, weeksOut: computeWeeksOut(e.date, today) }));
   }
   const byName = new Map(llmEvents.map((e) => [e.name.trim().toLowerCase(), e]));
-  return groupEvents.map((ge) => {
+  return upcomingEvents(groupEvents, todayIso).map((ge) => {
     const match = byName.get(ge.name.trim().toLowerCase());
     return {
       name: ge.name,
-      date: ge.date,
+      date: ge.date ?? null,
       weeksOut: computeWeeksOut(ge.date, today),
       goal: match?.goal ?? `Be ready for ${ge.name}.`,
     };

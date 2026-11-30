@@ -163,6 +163,7 @@
   import { db } from "./js/firebase-init.js";
   import { requireOnboarded } from "./js/auth-guard.js";
   import { loadCurrentProgram, dayKey, sessionsOn, weeksOut } from "./js/current-program.js";
+  import { splitEvents, PAST_EVENT_TAG } from "./js/events-editor.js";
   import { canMoveWeek, openRearrangeSheet } from "./js/move-day.js";
   import { normalizeDay, todayWeekday } from "./js/days.js";
   import { groupPlan, markPlanSeen, changesDismissed, dismissChanges } from "./js/plan-updates.js";
@@ -201,7 +202,7 @@
     document.getElementById("pageSub").textContent = `${p.goalSummary || p.split} · ${p.daysPerWeek} days/week · updated ${
       p.updatedAt?.toDate ? p.updatedAt.toDate().toLocaleDateString() : "recently"
     }`;
-    const eventBadges = (p.events || []).map((e) => `<span class="badge">📅 <b>${esc(e.name)}</b>${e.date ? ` · ${esc(e.date)}` : ""}</span>`).join("");
+    const eventBadges = splitEvents(p.events).upcoming.map((e) => `<span class="badge">📅 <b>${esc(e.name)}</b>${e.date ? ` · ${esc(e.date)}` : ""}</span>`).join("");
     document.getElementById("headerBadges").innerHTML =
       `<span class="badge">🏋️ <b>${esc(p.split)}</b></span><span class="badge"><b>${p.daysPerWeek}</b> days/week</span>${eventBadges}`;
     document.getElementById("adviceLink").style.display = "inline-flex";
@@ -277,17 +278,22 @@
 
     // ---- Target events ----
     if ((p.events || []).length) {
-      const cards = p.events.map((e) => {
-        const out = weeksOut(e.date) ?? e.weeksOut;
+      const eventCard = (e, past) => {
+        const out = past ? null : weeksOut(e.date) ?? e.weeksOut;
         const meta = [e.date, out ? `${out} out` : null].filter(Boolean).join(" · ");
         return `<div class="event-card">
           <div class="event-head">
-            <span class="event-name">${esc(e.name)}</span>
+            <span class="event-name">${esc(e.name)}${past ? ` ${PAST_EVENT_TAG}` : ""}</span>
             ${meta ? `<span class="event-meta">${esc(meta)}</span>` : ""}
           </div>
           ${e.goal ? `<p class="event-goal">${esc(e.goal)}</p>` : ""}
         </div>`;
-      }).join("");
+      };
+      const { upcoming, past } = splitEvents(p.events);
+      const cards = [
+        ...upcoming.map((e) => eventCard(e, false)),
+        ...(past.length ? [`<p class="muted small" style="margin:12px 0 8px">Past events</p>`, ...past.map((e) => eventCard(e, true))] : []),
+      ].join("");
       main.insertAdjacentHTML("beforeend", section("events", "Target events", cards));
     }
 
