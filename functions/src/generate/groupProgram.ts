@@ -6,6 +6,7 @@
 // triggering member (roughly analogous cost to an incremental regen).
 import { getFirestore, FieldValue, Timestamp, Firestore, DocumentData } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { extractStructuredJson, MODEL } from "../lib/claude";
 import {
   programSharedSchema, programSharedJsonSchema, ProgramSharedOutput,
@@ -252,7 +253,10 @@ export async function runGenerateGroupProgram(
   const db = getFirestore();
   const group = await loadGroup(db, groupId);
   const memberUids = group.memberUids;
-  const timeZone = opts?.timeZone ?? await storedTimeZone(db, group.leaderUid);
+  const leaderTimeZone = await storedTimeZone(db, group.leaderUid);
+  // The shared plan moves on by the leader's calendar, whoever checks in.
+  const groupTimeZone = leaderTimeZone ?? opts?.timeZone;
+  const memberTimeZone = opts?.timeZone ?? leaderTimeZone;
 
   const memberAthleteEntries = await Promise.all(
     memberUids.map(async (muid) => {
@@ -284,9 +288,9 @@ export async function runGenerateGroupProgram(
     state: { roadmap: activeGroupProgram?.roadmap, currentPhaseIndex: activeGroupProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
-    timeZone,
+    timeZone: groupTimeZone,
   });
-  const today = localDate(new Date(), timeZone);
+  const groupToday = localDate(new Date(), groupTimeZone);
 
   let sharedProgram: ProgramSharedOutput;
   let groupProgramRef = activeGroupProgramDoc?.ref ?? null;
@@ -294,9 +298,9 @@ export async function runGenerateGroupProgram(
   if (decision.mode !== "incremental") {
     const claimId = await claimGroupGeneration(groupId, activeGroupProgramDoc?.id ?? null);
     try {
-      const groupContextText = buildGroupContextText(group, today);
+      const groupContextText = buildGroupContextText(group, groupToday);
       const memberVocabularies = Object.fromEntries(
-        await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, today)] as const))
+        await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
       );
       const groupProfileText = buildGroupProfileText(memberAthletes, memberVocabularies);
       // Where the group is in its existing plan: for "advance", the fixed
@@ -322,10 +326,10 @@ export async function runGenerateGroupProgram(
       });
       // Which events appear and their weeksOut are enforced in code, not left
       // to the model — see eventReconciliation.ts for why.
-      sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events) };
+      sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events, new Date(`${groupToday}T00:00:00Z`)) };
       if (decision.mode === "advance") {
         // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
-        sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, today);
+        sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, groupToday);
       } else if (decision.mode === "rebuild") {
         sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
       }
@@ -349,7 +353,8 @@ export async function runGenerateGroupProgram(
       await batch.commit();
       groupProgramRef = newRef;
     } finally {
-      await releaseGroupGeneration(groupId, claimId);
+      await releaseGroupGeneration(groupId, claimId).catch((err) =>
+        logger.warn("releaseGroupGeneration failed", { groupId, err: err instanceof Error ? err.message : String(err) }));
     }
   } else {
     // The stored week with its days as weekdays, so the skeleton below (and
@@ -368,8 +373,10 @@ export async function runGenerateGroupProgram(
   // Data stored after this wasn't read, so it's still new to the check-in
   // even though the layer commits later (see public/js/plan-update-readiness.js).
   const inputsReadAt = Timestamp.now();
+  const memberToday = localDate(new Date(), memberTimeZone);
+  const prescription = await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram, memberTimeZone);
   const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
-    await gatherGroundingData(db, uid, await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram, timeZone), today);
+    await gatherGroundingData(db, uid, prescription, memberToday, memberTimeZone);
 
   const liftLines = (athlete.current_lifts || [])
     .map((l) => `- ${l.exercise}: ${l.weight_kg ?? "?"}kg × ${l.reps ?? "?"}${l.date ? ` (${l.date})` : ""}`)

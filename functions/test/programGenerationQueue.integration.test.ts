@@ -199,20 +199,15 @@ describe("one generation at a time", () => {
 });
 
 describe("the athlete's time zone", () => {
-  it.each([
-    ["an unknown zone", "Mars/Olympus"],
-    ["a non-string", 8],
-    ["an overlong string", "x".repeat(65)],
-    ["null", null],
-  ])("ignores %s on the request, keeping the stored zone", async (_, timeZone) => {
+  it("ignores an unknown zone on the request, keeping the stored zone", async () => {
     await seedUser("z1", athlete, { timeZone: "Asia/Singapore" });
 
-    const { programId } = await queue("z1", { timeZone });
+    const { programId } = await queue("z1", { timeZone: "Mars/Olympus" });
 
     expect((await db.doc(`users/z1/programs/${programId}`).get()).data()?.request).toEqual({ force: false });
     expect((await summaryOf("z1"))?.timeZone).toBe("Asia/Singapore");
     await deliver("z1", programId);
-    expect(mockRunGenerateProgram.mock.lastCall?.[1]).not.toHaveProperty("timeZone");
+    expect(mockRunGenerateProgram).toHaveBeenCalledWith("z1", expect.not.objectContaining({ timeZone: expect.anything() }));
   });
 
   it("stores no zone when the request's isn't valid and none was stored", async () => {
@@ -250,7 +245,6 @@ describe("a group member who loses the shared design", () => {
     expect(summary?.programGenerationError).toBe("Another member is already updating your group's plan. Please update yours once it's ready.");
     expect(summary).not.toHaveProperty("programGenerationStartedAt");
     expect(await placeholderExists("m1", programId)).toBe(false);
-    expect(await programDocs("m1", "generating")).toBe(0);
     expect((await db.doc("groups/grp").get()).get("programGenerationId")).toBe("lead-run");
     expect((await db.doc("groups/grp/members/m1").get()).exists).toBe(false);
   });

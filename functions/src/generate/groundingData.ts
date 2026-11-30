@@ -16,6 +16,7 @@ import {
   hrZoneLabel, formatHrZoneLegend,
 } from "../lib/trainingLog";
 import { addDays } from "../lib/checkinFormat";
+import { localDate } from "../lib/timeZone";
 
 export interface ActivityDoc {
   date?: string | null;
@@ -49,9 +50,9 @@ export interface GroundingData {
 const LOG_DAYS = 28;
 const DAY_MS = 86400000;
 
-function tsToDate(ts: unknown): string | null {
+function tsToDate(ts: unknown, timeZone: string | undefined): string | null {
   const d = (ts as { toDate?: () => Date } | null)?.toDate?.();
-  return d ? d.toISOString().slice(0, 10) : null;
+  return d ? localDate(d, timeZone) : null;
 }
 
 function daysBetween(from: string, to: string): number {
@@ -93,7 +94,8 @@ export async function gatherGroundingData(
   db: Firestore,
   uid: string,
   comparisonProgram: PrescriptionProgram | null,
-  today: string
+  today: string,
+  timeZone: string | undefined
 ): Promise<GroundingData> {
   const [summarySnap, activitiesSnap, sessions] = await Promise.all([
     db.doc(`users/${uid}/state/summary`).get(),
@@ -112,7 +114,7 @@ export async function gatherGroundingData(
   if (sessions.length === 0) {
     freshnessLines.push("- Hevy: no sessions imported.");
   } else {
-    const importedOn = tsToDate(hevyStatus?.parsedAt);
+    const importedOn = tsToDate(hevyStatus?.parsedAt, timeZone);
     const gap = latestSession ? daysBetween(latestSession, today) : null;
     freshnessLines.push(
       `- Hevy: last export imported ${importedOn ?? "unknown date"}; latest logged session ${latestSession}` +
@@ -123,7 +125,7 @@ export async function gatherGroundingData(
   }
   if (icuStatus?.connected) {
     freshnessLines.push(
-      `- intervals.icu: last synced ${tsToDate(icuStatus.lastSyncedAt) ?? "unknown"}; training load as of ${wellness?.asOf ?? "n/a"}`
+      `- intervals.icu: last synced ${tsToDate(icuStatus.lastSyncedAt, timeZone) ?? "unknown"}; training load as of ${wellness?.asOf ?? "n/a"}`
     );
   } else {
     freshnessLines.push("- intervals.icu: not connected.");

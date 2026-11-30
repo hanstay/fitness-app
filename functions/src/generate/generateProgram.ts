@@ -362,7 +362,7 @@ export async function runGenerateProgram(
   const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
     await gatherGroundingData(db, uid, activeProgram
       ? { ...activeProgram, createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null }
-      : null, today);
+      : null, today, timeZone);
 
   const liftLines = (athlete.current_lifts || [])
     .map((l: { exercise: string; weight_kg: number | null; reps: number | null; date?: string }) =>

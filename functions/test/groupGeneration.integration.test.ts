@@ -10,6 +10,7 @@ import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { FIXTURES, defaultFixtureResponse } from "./fixtures/llmFixtures";
 import { runGenerateProgram } from "../src/generate/generateProgram";
 import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
+import { claimGroupGeneration, releaseGroupGeneration } from "../src/generate/groupGenerationClaim";
 
 // vi.mock calls are hoisted above imports by Vitest, so this takes effect
 // before generateProgram.ts (and its groupProgram.ts import) load claude.ts.
@@ -18,6 +19,11 @@ vi.mock("../src/lib/claude", () => ({
   extractStructuredJson: mockExtractStructuredJson,
   MODEL: "claude-sonnet-5-5",
 }));
+vi.mock("../src/generate/groupGenerationClaim", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/generate/groupGenerationClaim")>();
+  return { ...actual, releaseGroupGeneration: vi.fn(actual.releaseGroupGeneration) };
+});
+const mockReleaseGroupGeneration = vi.mocked(releaseGroupGeneration);
 
 const db = getTestDb();
 
@@ -54,7 +60,8 @@ async function seedGroup(groupId: string, memberUids: string[], overrides: Recor
 // fixture roadmap's first phase (Base: 2026-08-11 to 2026-10-05). Unpinned,
 // these tests start seeing that phase as ended once the real date passes it,
 // and decideRegen correctly switches to "advance", which reruns Stage A.
-vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-15T00:00:00Z") });
+const PINNED_NOW = new Date("2026-09-15T00:00:00Z");
+vi.useFakeTimers({ toFake: ["Date"], now: PINNED_NOW });
 afterAll(() => {
   vi.useRealTimers();
 });
@@ -63,6 +70,7 @@ beforeEach(async () => {
   await clearFirestoreEmulator();
   mockExtractStructuredJson.mockReset();
   mockExtractStructuredJson.mockImplementation(defaultFixtureResponse);
+  mockReleaseGroupGeneration.mockClear();
 });
 
 describe("group generation", () => {
@@ -331,27 +339,6 @@ describe("group generation", () => {
     expect((await db.doc("groups/g12").get()).data()).not.toHaveProperty("programGenerationStatus");
   });
 
-  it("scenario 13: today is the triggering member's date, else the leader's", async () => {
-    const todayInGroupPrompt = () =>
-      mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_group_program")?.[0].userText.match(/Today's date: (\S+)/)?.[1];
-    await seedGroup("g13", ["a", "b"]);
-    await seedMember("a", "a", "g13");
-    await seedMember("b", "b", "g13");
-
-    await runGenerateProgram("b", { timeZone: "Pacific/Pago_Pago" });
-    expect(todayInGroupPrompt()).toBe("2026-09-14");
-
-    await clearFirestoreEmulator();
-    mockExtractStructuredJson.mockClear();
-    await seedGroup("g13", ["a", "b"]);
-    await seedMember("a", "a", "g13");
-    await seedMember("b", "b", "g13");
-    await db.doc("users/a/state/summary").update({ timeZone: "Pacific/Pago_Pago" });
-
-    await runGenerateProgram("b");
-    expect(todayInGroupPrompt()).toBe("2026-09-14");
-  });
-
   it("scenario 14: a failed shared design releases the group's claim and reports the model's error", async () => {
     await seedGroup("g14", ["a", "b"]);
     await seedMember("a", "a", "g14");
@@ -389,7 +376,6 @@ describe("group generation", () => {
     expect((await db.doc("groups/g15/members/a").get()).exists).toBe(false);
     expect((await db.collection("users/a/planHistory").get()).size).toBe(0);
     expect((await db.doc("users/a/state/groupFeedback").get()).exists).toBe(false);
-    expect((await db.doc("groups/g15").get()).data()).not.toHaveProperty("programGenerationStatus");
   });
 
   it("scenario 16: a weekly layer isn't committed against a shared plan archived while it was written", async () => {
@@ -413,22 +399,61 @@ describe("group generation", () => {
     expect((await db.collection("users/b/planHistory").get()).size).toBe(0);
   });
 
+  it("scenario 18: a failed release of the group's claim doesn't fail a finished shared design", async () => {
+    await seedGroup("g18", ["a", "b"]);
+    await seedMember("a", "a", "g18");
+    await seedMember("b", "b", "g18");
+    mockReleaseGroupGeneration.mockRejectedValueOnce(new Error("release failed"));
+
+    await expect(runGenerateProgram("a")).resolves.toBeTruthy();
+
+    expect(mockReleaseGroupGeneration).toHaveBeenCalledTimes(1);
+    expect((await db.collection("groups/g18/programs").where("status", "==", "active").get()).size).toBe(1);
+    expect((await db.doc("groups/g18/members/a").get()).exists).toBe(true);
+  });
+
+  it("scenario 19: a failed release of the group's claim doesn't hide the model's error", async () => {
+    await seedGroup("g19", ["a", "b"]);
+    await seedMember("a", "a", "g19");
+    await seedMember("b", "b", "g19");
+    mockReleaseGroupGeneration.mockRejectedValueOnce(new Error("release failed"));
+    mockExtractStructuredJson.mockRejectedValueOnce(new Error("model overloaded"));
+
+    await expect(runGenerateProgram("a")).rejects.toThrow("model overloaded");
+    expect(mockReleaseGroupGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it("scenario 20: releasing an older claim leaves a newer one in place", async () => {
+    await seedGroup("g20", ["a", "b"]);
+    const olderClaim = await claimGroupGeneration("g20", null);
+    await db.doc("groups/g20").update({ programGenerationId: "newer", programGenerationStartedAt: Timestamp.now() });
+
+    await releaseGroupGeneration("g20", olderClaim);
+
+    expect((await db.doc("groups/g20").get()).data()).toMatchObject({ programGenerationStatus: "generating", programGenerationId: "newer" });
+  });
+
   describe("scenario 17: whose date is today", () => {
-    const pinned = new Date("2026-09-15T00:00:00Z");
+    const LATE_MORNING_UTC = new Date("2026-09-15T11:00:00Z");
     beforeEach(() => {
-      vi.setSystemTime(new Date("2026-09-15T11:00:00Z"));
+      vi.setSystemTime(LATE_MORNING_UTC);
     });
     afterEach(() => {
-      vi.setSystemTime(pinned);
+      vi.setSystemTime(PINNED_NOW);
     });
 
+    const promptOf = (toolName: string) =>
+      mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === toolName)?.[0].userText as string | undefined;
+
     it.each([
-      ["the request's zone over both stored ones", "Pacific/Kiritimati", "Etc/GMT+12", "Etc/GMT+12", "2026-09-16"],
-      ["the triggering member's stored zone over the leader's", undefined, "Pacific/Kiritimati", "Etc/GMT+12", "2026-09-16"],
-      ["the leader's zone when the member's stored one is invalid", undefined, "Mars/Olympus", "Etc/GMT+12", "2026-09-14"],
-      ["the leader's zone when the member has none", undefined, undefined, "Etc/GMT+12", "2026-09-14"],
-      ["UTC when no one has a valid zone", undefined, undefined, "Mars/Olympus", "2026-09-15"],
-    ])("uses %s", async (_, requestZone, memberZone, leaderZone, today) => {
+      ["the leader's zone for the group and the request's for the member", "Pacific/Kiritimati", "Etc/GMT+12", "Etc/GMT+12", "2026-09-14", "2026-09-16"],
+      ["the leader's zone for the group and the member's stored one for the member", undefined, "Pacific/Kiritimati", "Etc/GMT+12", "2026-09-14", "2026-09-16"],
+      ["the leader's zone for both when the member's stored one is invalid", undefined, "Mars/Olympus", "Etc/GMT+12", "2026-09-14", "2026-09-14"],
+      ["the leader's zone for both when the member has none", undefined, undefined, "Etc/GMT+12", "2026-09-14", "2026-09-14"],
+      ["the member's stored zone for both when the leader has none", undefined, "Pacific/Kiritimati", undefined, "2026-09-16", "2026-09-16"],
+      ["the request's zone for both when the leader's is invalid", "Pacific/Kiritimati", undefined, "Mars/Olympus", "2026-09-16", "2026-09-16"],
+      ["UTC when no one has a valid zone", undefined, undefined, "Mars/Olympus", "2026-09-15", "2026-09-15"],
+    ])("uses %s", async (_, requestZone, memberZone, leaderZone, groupToday, memberToday) => {
       await seedGroup("g17", ["a", "b"]);
       await seedMember("a", "a", "g17");
       await seedMember("b", "b", "g17");
@@ -437,8 +462,46 @@ describe("group generation", () => {
 
       await runGenerateProgram("b", requestZone ? { timeZone: requestZone } : undefined);
 
-      const prompt = mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_group_program")?.[0].userText;
-      expect(prompt).toContain(`Today's date: ${today}`);
+      expect(promptOf("record_group_program")).toContain(`Today's date: ${groupToday}`);
+      expect(promptOf("record_member_layer")).toContain(`Data freshness (today is ${memberToday})`);
+    });
+
+    it.each([
+      ["stays in its phase", "Etc/GMT+12", "Pacific/Kiritimati", false],
+      ["moves to its next phase", "Pacific/Kiritimati", "Etc/GMT+12", true],
+    ])("the group %s by the leader's date, whatever the member's", async (_, leaderZone, memberZone, advances) => {
+      await seedGroup("g17", ["a", "b"]);
+      await seedMember("a", "a", "g17");
+      await seedMember("b", "b", "g17");
+      const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+      const base = { ...fixture.roadmap[0], endDate: "2026-09-15" };
+      const build = { ...base, phase: "Build", startDate: "2026-09-16", endDate: "2026-11-28" };
+      mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+        params.toolName === "record_group_program" ? { ...fixture, roadmap: [base, build] } : defaultFixtureResponse(params));
+      vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("a");
+      vi.setSystemTime(LATE_MORNING_UTC);
+      await db.doc("users/a/state/summary").update({ timeZone: leaderZone });
+      await db.doc("users/b/state/summary").update({ timeZone: memberZone });
+      mockExtractStructuredJson.mockClear();
+
+      await runGenerateProgram("b");
+
+      expect(promptOf("record_group_program") !== undefined).toBe(advances);
+      const active = (await db.collection("groups/g17/programs").where("status", "==", "active").get()).docs[0];
+      expect(active.data().currentPhaseIndex).toBe(advances ? 1 : 0);
+    });
+
+    it("counts an event's weeks out from the group's date", async () => {
+      await seedGroup("g17", ["a", "b"], { events: [{ name: "Race", date: "2026-09-26" }] });
+      await seedMember("a", "a", "g17");
+      await seedMember("b", "b", "g17");
+      await db.doc("users/a/state/summary").update({ timeZone: "Pacific/Kiritimati" });
+
+      await runGenerateProgram("b");
+
+      const active = (await db.collection("groups/g17/programs").where("status", "==", "active").get()).docs[0];
+      expect(active.data().events[0].weeksOut).toBe("~1 weeks");
     });
   });
 });

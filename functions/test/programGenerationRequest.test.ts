@@ -18,9 +18,14 @@ describe("toProgramGenerationRequest", () => {
     }
   });
 
-  it("keeps a valid time zone and drops an invalid one", () => {
-    expect(toProgramGenerationRequest({ force: false, timeZone: "Asia/Singapore" })).toEqual({ force: false, timeZone: "Asia/Singapore" });
-    expect(toProgramGenerationRequest({ force: false, timeZone: "Nowhere/Land" })).toEqual({ force: false });
+  it("keeps a valid time zone in its canonical spelling", () => {
+    expect(toProgramGenerationRequest({ force: false, timeZone: "asia/singapore" })).toEqual({ force: false, timeZone: "Asia/Singapore" });
+  });
+
+  it("drops a time zone that isn't a real IANA zone name", () => {
+    for (const timeZone of ["Nowhere/Land", "", 8, null, {}]) {
+      expect(toProgramGenerationRequest({ force: false, timeZone })).toEqual({ force: false });
+    }
   });
 
   it("drops unknown fields", () => {

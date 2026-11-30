@@ -411,4 +411,21 @@ describe("whose date is today", () => {
     const prompt = mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_program_overview")?.[0].userText;
     expect(prompt).toContain(`Today's date: ${today}`);
   });
+
+  it("dates the last import and sync in the athlete's zone", async () => {
+    await seedUser("tz");
+    await db.doc("users/tz/strengthSessions/s1").set({ date: "2026-09-14", title: "Lower", start_time: "2026-09-14 07:00", source: "hevy", exercises: [] });
+    const lateMorningUtc = Timestamp.fromDate(new Date("2026-09-15T10:30:00Z"));
+    await db.doc("users/tz/state/summary").update({
+      timeZone: "Pacific/Kiritimati",
+      integrationsStatus: { hevy: { parsedAt: lateMorningUtc }, intervalsIcu: { connected: true, lastSyncedAt: lateMorningUtc } },
+    });
+
+    await runGenerateProgram("tz");
+
+    const prompt = mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_program_overview")?.[0].userText;
+    expect(prompt).toContain("Data freshness (today is 2026-09-16)");
+    expect(prompt).toContain("- Hevy: last export imported 2026-09-16;");
+    expect(prompt).toContain("- intervals.icu: last synced 2026-09-16;");
+  });
 });

@@ -1,5 +1,5 @@
 export function validTimeZone(raw: unknown): string | undefined {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > 64) return undefined;
+  if (typeof raw !== "string" || raw.length === 0) return undefined;
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone: raw }).resolvedOptions().timeZone;
   } catch {
