@@ -13,7 +13,7 @@ import { storedSessionDate } from "../lib/hevyAnalyzer";
 import {
   formatRecentLog, formatBestSetsByMonth, weeklySessionCounts,
   buildExerciseVocabulary, formatExerciseVocabulary, formatPrescription, PrescriptionProgram,
-  hrZoneLabel, formatHrZoneLegend,
+  hrZoneLabel, formatHrZoneLegend, formatLaps, ActivityLap,
 } from "../lib/trainingLog";
 
 export interface ActivityDoc {
@@ -27,6 +27,7 @@ export interface ActivityDoc {
   training_load?: number | null;
   hrZones?: number[] | null;
   intervalSummary?: string[] | null;
+  laps?: ActivityLap[] | null;
 }
 
 export interface GroundingData {
@@ -146,7 +147,8 @@ export async function gatherGroundingData(
     }
     if (a.training_load) bits.push(`load ${a.training_load}`);
     if (a.intervalSummary?.length) bits.push(`intervals: ${a.intervalSummary.join(", ")}`);
-    return `- ${bits.filter(Boolean).join(" · ")}`;
+    const line = `- ${bits.filter(Boolean).join(" · ")}`;
+    return a.laps?.length ? `${line}\n  ${formatLaps(a.laps)}` : line;
   });
   const activitySummary = activities.length
     ? [...(hrZoneLegend ? [formatHrZoneLegend(hrZoneLegend), ""] : []), ...activityLines].join("\n")
