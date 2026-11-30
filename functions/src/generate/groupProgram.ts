@@ -102,7 +102,7 @@ Call the tool with the complete shared structure; do not respond in prose.`;
 
 export const MEMBER_LAYER_SYSTEM_PROMPT = `You are a strength coach personalizing ONE athlete's loads within a training program their
 group already shares. You are given their own grounding data — their Hevy training log (every
-working set, with RPE when logged) next to the week they were prescribed, intervals.icu load and
+working set: load × reps, or distance/time, RPE when logged) next to the week they were prescribed, intervals.icu load and
 activities, and when each source was last refreshed — plus the group's current session skeleton
 (exercises/sets/reps already fixed — not yours to change). Read the log like a coach: judge
 progress from the pattern across sessions (load climbing with reps holding vs reps falling or

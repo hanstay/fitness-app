@@ -95,6 +95,7 @@ function workingSets(sets: HevySet[]): HevySet[] {
 
 function formatDuration(seconds: number): string {
   const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const ss = String(total % 60).padStart(2, "0");
@@ -105,8 +106,10 @@ function formatSet(s: HevySet): string {
   let core: string;
   if (s.weight_kg && s.reps) core = `${round1(s.weight_kg)}kg×${s.reps}`;
   else if (s.reps) core = `${s.reps} reps`;
-  else if (s.distance_km && s.duration_seconds) core = `${round1(s.distance_km * 1000)}m in ${formatDuration(s.duration_seconds)}`;
-  else if (s.distance_km) core = `${round1(s.distance_km * 1000)}m`;
+  else if (s.distance_km) {
+    const distance = `${round1(s.distance_km * 1000)}m`;
+    core = s.duration_seconds ? `${distance} in ${formatDuration(s.duration_seconds)}` : distance;
+  }
   else if (s.duration_seconds) core = formatDuration(s.duration_seconds);
   else core = "set";
   if (s.weight_kg && !s.reps && (s.distance_km || s.duration_seconds)) core = `${round1(s.weight_kg)}kg ${core}`;
