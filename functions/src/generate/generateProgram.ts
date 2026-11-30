@@ -46,8 +46,8 @@ GOAL-DRIVEN TRAINING STYLE:
 - General/unspecified: balanced full-body or upper/lower.
 
 READING THE TRAINING DATA — read it the way a coach reads a training log:
-- The Hevy log lists every working set (load × reps, RPE when logged) from the last few weeks,
-  next to the week that was prescribed. Compare them set by set: were the prescribed reps hit
+- The Hevy log lists every working set (load × reps, or distance/time, RPE when logged) from the
+  last few weeks, next to the week that was prescribed. Compare them set by set: were the prescribed reps hit
   at the prescribed load and RIR? Is load climbing with reps holding (progressing), or are reps
   dropping / RPE creeping up at the same load (fatigue or a stall)? Judge from the pattern
   across weeks, never from one session — a single light or technique day is not a regression.
