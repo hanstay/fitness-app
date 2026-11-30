@@ -388,6 +388,32 @@ describe("recovering after a passed event", () => {
     expect(decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 0 } }).mode).toBe("full");
   });
 
+  it.each([
+    ["still recovers on the last day of a 7-day recovery", "2026-11-22", "recover"],
+    ["redesigns the day after a 7-day recovery ends", "2026-11-23", "full"],
+  ])("%s", (_, now, mode) => {
+    expect(decide(now, { recovery: { lastEventDay: "2026-11-15", days: 7 } }).mode).toBe(mode);
+  });
+
+  it("moves on instead of recovering when the athlete asks for the next phase", () => {
+    const d = decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 7 }, force: true });
+    expect(d.mode).not.toBe("recover");
+    expect(d).toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
+  });
+
+  it.each([
+    ["counts", "on the last phase's start date", "2026-10-27", true],
+    ["doesn't count", "the day before the last phase starts", "2026-10-26", false],
+  ])("%s an event %s as the roadmap's event", (_, __, date, counts) => {
+    const event = { name: "Tune-up", date };
+    expect(passedEventToRecoverFrom(dated, [event], "2026-11-20")).toEqual(counts ? event : null);
+  });
+
+  it("recovers from the latest passed event inside the last phase", () => {
+    const tuneUp = { name: "Tune-up", date: "2026-11-01" };
+    expect(passedEventToRecoverFrom(dated, [raceDay, tuneUp], "2026-11-20")).toEqual(raceDay);
+  });
+
   it("asks for a general-fitness block once every phase is done and no event is coming up", () => {
     const text = buildContinuationText({ mode: "full", roadmap: dated, targetIndex: 3, reason: "r", hasUpcomingEvent: false });
     expect(text).toContain("4-week general-fitness block");

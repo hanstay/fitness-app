@@ -199,6 +199,39 @@ describe("phase transitions", () => {
     expect(toolNamesCalled()).toEqual(["record_program_update"]);
   });
 
+  async function seedPassedRace(uid: string, nextEvent?: { name: string; date: string }) {
+    const race = { name: "Hyrox Singapore", date: iso(-3) };
+    const events = nextEvent ? [race, nextEvent] : [race];
+    await seedUser(uid, { events });
+    await db.doc(`users/${uid}/state/summary`).set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc(`users/${uid}/activities/a1`).set({ date: race.date, type: "Run", training_load: 82, duration_s: 5400 });
+    const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
+    await seedProgram(uid, { roadmap, currentPhaseIndex: 1, profileSnapshot: baseAthlete({ events }) });
+  }
+
+  it("ends recovery 15 days before a next event 18 days after the race: 3 days instead of 7", async () => {
+    const nextRace = { name: "Spring 10k", date: iso(15) };
+    await seedPassedRace("r3", nextRace);
+
+    const result = await runGenerateProgram("r3");
+
+    expect(toolNamesCalled()).toEqual([]);
+    const p = await activeProgram("r3");
+    expect(p.roadmap[2]).toMatchObject({ phase: "Recover & Reset", startDate: iso(-2), endDate: iso(0) });
+    expect(p.events.map((e: { name: string }) => e.name)).toEqual(["Spring 10k"]);
+    expect(result.changeSummary?.[0]).toContain("3 days of Recover & Reset");
+  });
+
+  it("'move to the next phase' after a passed event plans the next block with the coach instead of recovering", async () => {
+    await seedPassedRace("r4");
+
+    await runGenerateProgram("r4", { force: true });
+
+    expect(toolNamesCalled()).toEqual(expect.arrayContaining(["record_program_overview", "record_program_schedule"]));
+    const p = await activeProgram("r4");
+    expect(p.roadmap.map((r: { phase: string }) => r.phase)).not.toContain("Recover & Reset");
+  });
+
   it("once recovery is over with no upcoming event, plans a general-fitness block and keeps the past event as history", async () => {
     const race = { name: "Hyrox Singapore", date: iso(-12) };
     await seedUser("r2", { events: [race], goal: "Go sub-90 at Hyrox Singapore" });

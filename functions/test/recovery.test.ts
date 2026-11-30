@@ -33,6 +33,52 @@ describe("recoveryLengthDays", () => {
   });
 });
 
+describe("recoveryLengthDays duration fallback", () => {
+  it.each([
+    [29, 3],
+    [30, 7],
+    [90, 7],
+    [91, 10],
+    [180, 10],
+    [181, 14],
+  ])("%i minutes is %i days", (durationMinutes, days) => {
+    expect(recoveryLengthDays({ durationMinutes })).toBe(days);
+  });
+
+  it.each([
+    ["a multi-day event", { multiDay: true }, 21],
+    ["a multi-day event with a short duration", { multiDay: true, durationMinutes: 20 }, 21],
+    ["no load, CTL or duration", {}, 7],
+    ["load with CTL 0 and no duration", { eventLoad: 82, ctl: 0 }, 7],
+    ["load with CTL 0 and a 120-minute duration", { eventLoad: 82, ctl: 0, durationMinutes: 120 }, 10],
+    ["CTL with no load and no duration", { ctl: 12 }, 7],
+    ["CTL with no load and a 240-minute duration", { ctl: 12, eventLoad: null, durationMinutes: 240 }, 14],
+    ["load 0 with CTL and a 20-minute duration", { eventLoad: 0, ctl: 12, durationMinutes: 20 }, 3],
+  ])("%s is %i days", (_, input, days) => {
+    expect(recoveryLengthDays(input)).toBe(days);
+  });
+});
+
+describe("recoveryLengthDays clamp", () => {
+  it.each([
+    ["rounds load 24, CTL 10 to 2 and raises it to 3", 24, 10, 3],
+    ["keeps load 36, CTL 12 at 3", 36, 12, 3],
+    ["keeps load 252, CTL 12 at 21", 252, 12, 21],
+    ["rounds load 215, CTL 10 to 22 and lowers it to 21", 215, 10, 21],
+    ["rounds load 120, CTL 12 to 10", 120, 12, 10],
+  ])("%s", (_, eventLoad, ctl, days) => {
+    expect(recoveryLengthDays({ eventLoad, ctl })).toBe(days);
+  });
+
+  it.each([
+    [16, 1],
+    [15, 0],
+    [18, 3],
+  ])("caps recovery to end 15 days before a next event %i days out: %i days", (daysToNextEvent, days) => {
+    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, daysToNextEvent })).toBe(days);
+  });
+});
+
 describe("recoveryLengthInput", () => {
   it("prefers an entered finish time over the activity's moving time", () => {
     const input = recoveryLengthInput({
@@ -72,6 +118,49 @@ describe("eventActivity", () => {
 
   it("is null with no activity that day", () => {
     expect(eventActivity(activities, { name: "Race", date: "2026-11-23" })).toBeNull();
+  });
+});
+
+describe("eventActivity across an event's dates", () => {
+  const stageRace = { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" };
+
+  it("picks the highest load across a multi-day event's days, even over a longer activity", () => {
+    const activities = [
+      { date: "2026-11-20", training_load: 60, duration_s: 20000 },
+      { date: "2026-11-22", training_load: 140, duration_s: 9000 },
+      { date: "2026-11-21", training_load: 90, duration_s: 12000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it("picks the longest moving time across the event's days when no activity has a load", () => {
+    const activities = [
+      { date: "2026-11-20", training_load: null, duration_s: 7000 },
+      { date: "2026-11-21", training_load: 0, duration_s: 11000 },
+      { date: "2026-11-22", duration_s: 9000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it("prefers an activity with a load over a longer one without", () => {
+    const activities = [
+      { date: "2026-11-21", training_load: null, duration_s: 20000 },
+      { date: "2026-11-21", training_load: 30, duration_s: 3000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it.each([
+    ["the day before the event", "2026-11-19"],
+    ["the day after its last day", "2026-11-23"],
+  ])("ignores an activity on %s", (_, date) => {
+    const inRange = { date: "2026-11-21", training_load: 50, duration_s: 3600 };
+    const outside = { date, training_load: 500, duration_s: 36000 };
+    expect(eventActivity([outside, inRange], stageRace)).toEqual(inRange);
+  });
+
+  it("ignores an activity with no date and is null with nothing in range", () => {
+    expect(eventActivity([{ date: null, training_load: 500, duration_s: 36000 }, { date: "2026-11-23", training_load: 10 }], stageRace)).toBeNull();
   });
 });
 
