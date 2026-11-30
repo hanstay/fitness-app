@@ -5,57 +5,11 @@
 
 import { localDate } from "./timeZone";
 import { addDays } from "./checkinFormat";
-import { DatedEvent, pastEvents } from "./eventReconciliation";
+import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "./eventReconciliation";
+import { AthleteProfileSnapshot, sameEvents, sameFixedSessions, structuralChanged } from "./structuralChange";
 
-export interface AthleteProfileSnapshot {
-  goal?: string | null;
-  events?: Array<{ name: string; date?: string | null }> | null;
-  training_days_per_week?: number | null;
-  session_length_minutes?: number | null;
-  preferred_split?: string | null;
-  equipment?: string[] | null;
-  fixed_sessions?: Array<{ day: string; activity: string }> | null;
-}
-
-function sameStringSet(a?: string[] | null, b?: string[] | null): boolean {
-  const sa = [...(a ?? [])].sort();
-  const sb = [...(b ?? [])].sort();
-  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
-}
-
-function sameEvents(
-  a?: Array<{ name: string; date?: string | null }> | null,
-  b?: Array<{ name: string; date?: string | null }> | null
-): boolean {
-  const ea = (a ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
-  const eb = (b ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
-  return ea.length === eb.length && ea.every((v, i) => v === eb[i]);
-}
-
-function sameFixedSessions(
-  a?: Array<{ day: string; activity: string }> | null,
-  b?: Array<{ day: string; activity: string }> | null
-): boolean {
-  const fa = (a ?? []).map((s) => `${s.day}|${s.activity}`).sort();
-  const fb = (b ?? []).map((s) => `${s.day}|${s.activity}`).sort();
-  return fa.length === fb.length && fa.every((v, i) => v === fb[i]);
-}
-
-/** True if any structural input (goal, events, schedule shape, equipment) changed since the snapshot was taken. */
-export function structuralChanged(
-  athlete: AthleteProfileSnapshot,
-  snapshot: AthleteProfileSnapshot | null | undefined
-): boolean {
-  if (!snapshot) return true;
-  if ((athlete.goal ?? null) !== (snapshot.goal ?? null)) return true;
-  if ((athlete.training_days_per_week ?? null) !== (snapshot.training_days_per_week ?? null)) return true;
-  if ((athlete.session_length_minutes ?? null) !== (snapshot.session_length_minutes ?? null)) return true;
-  if ((athlete.preferred_split ?? null) !== (snapshot.preferred_split ?? null)) return true;
-  if (!sameStringSet(athlete.equipment, snapshot.equipment)) return true;
-  if (!sameEvents(athlete.events, snapshot.events)) return true;
-  if (!sameFixedSessions(athlete.fixed_sessions, snapshot.fixed_sessions)) return true;
-  return false;
-}
+export { structuralChanged };
+export type { AthleteProfileSnapshot };
 
 const SIX_WEEKS_MS = 6 * 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
@@ -174,8 +128,7 @@ export function decideRegen(params: {
   force: boolean;
   /** Every day of the active program's week names a weekday (normalizeWeek in programMerge.ts). */
   weekReadable: boolean;
-  /** The passed event to recover from and how long for (see passedEventToRecoverFrom, recoveryLengthDays). */
-  recovery?: { eventDate: string; days: number } | null;
+  recovery?: { lastEventDay: string; days: number } | null;
   now?: Date;
   timeZone?: string;
 }): RegenDecision {
@@ -185,7 +138,7 @@ export function decideRegen(params: {
   const today = localDate(now, timeZone);
   const roadmap = state.roadmap ?? [];
   const from = blockPhaseIndex(state, today);
-  if (recovery && !force && recovery.days > 0 && addDays(recovery.eventDate, recovery.days) >= today) {
+  if (recovery && !force && addDays(recovery.lastEventDay, recovery.days) >= today) {
     return { mode: "recover", reason: "a target event has passed", fromPhaseIndex: from, targetPhaseIndex: roadmap.length };
   }
   if (structuralChange) {
@@ -259,11 +212,6 @@ export function roadmapForAdvance<T extends RoadmapPhaseForDecision>(
   return next;
 }
 
-/**
- * The most recent event that has passed while the roadmap has no phase
- * after it: on or after the last phase's start, before today. Null when
- * the roadmap isn't dated or a later phase already follows the event.
- */
 export function passedEventToRecoverFrom<T extends DatedEvent>(
   roadmap: RoadmapPhaseForDecision[] | null | undefined,
   events: T[] | null | undefined,
@@ -271,23 +219,24 @@ export function passedEventToRecoverFrom<T extends DatedEvent>(
 ): T | null {
   const phases = roadmap ?? [];
   if (!isDated(phases)) return null;
-  const lastStart = phases[phases.length - 1].startDate as string;
+  const { startDate: lastStart, endDate: lastEnd } = phases[phases.length - 1] as { startDate: string; endDate: string };
+  const targetStillAhead = upcomingEvents(events, today).some((e) => e.date && e.date <= lastEnd);
+  if (targetStillAhead) return null;
   return pastEvents(events, today)
-    .filter((e) => (e.date as string) >= lastStart)
-    .reduce<T | null>((latest, e) => (!latest || (e.date as string) > (latest.date as string) ? e : latest), null);
+    .filter((e) => (lastDayOf(e) as string) >= lastStart)
+    .reduce<T | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
 }
 
-/** The roadmap with a phase appended the day after the event; a last phase that ran past the event now ends on it. */
 export function roadmapWithPhaseAfterEvent<T extends RoadmapPhaseForDecision>(
   roadmap: T[],
-  eventDate: string,
+  lastEventDay: string,
   phase: T
 ): T[] {
   const kept = roadmap.map((p) => ({ ...p }));
   const last = kept[kept.length - 1];
-  if (last?.startDate && last.endDate && last.endDate > eventDate) {
-    last.endDate = eventDate;
-    last.dates = dateLabel(last.startDate, eventDate);
+  if (last?.startDate && last.endDate && last.endDate > lastEventDay) {
+    last.endDate = lastEventDay;
+    last.dates = dateLabel(last.startDate, lastEventDay);
   }
   return [...kept, phase];
 }

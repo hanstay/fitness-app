@@ -19,7 +19,7 @@ import {
 } from "../lib/programDecisions";
 import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
 import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
-import { planRecovery } from "./recoveryPlan";
+import { planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
 import type { PrescriptionProgram } from "../lib/trainingLog";
 import { applySessionLoads } from "../lib/sessionLoads";
@@ -301,7 +301,7 @@ export async function runGenerateGroupProgram(
     state: { roadmap: activeGroupProgram?.roadmap, currentPhaseIndex: activeGroupProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
-    recovery: recovery && { eventDate: recovery.event.date, days: recovery.days },
+    recovery: recoveryForDecision(recovery),
     timeZone: groupTimeZone,
   });
   const groupTodayStart = new Date(`${groupToday}T00:00:00Z`);

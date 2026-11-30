@@ -1,8 +1,7 @@
-// The "Recover & Reset" phase after a target event: how long it lasts and
-// the easy week it trains, built in code with no AI call. Pure, no Firebase.
 import { WEEKDAYS, Weekday, normalizeDay } from "./days";
 import { addDays, daysBetween } from "./checkinFormat";
 import { RoadmapPhaseForContinuation, normalizeRoadmap, phaseDates, roadmapWithPhaseAfterEvent } from "./programDecisions";
+import { lastDayOf } from "./eventReconciliation";
 import type { EventOutput, ProgramOutput, SessionOutput } from "./schemas";
 
 export const RECOVERY_PHASE_NAME = "Recover & Reset";
@@ -14,16 +13,11 @@ const DEFAULT_DAYS = 7;
 const NEXT_EVENT_LEAD_UP_DAYS = 14;
 const DEFAULT_SESSION_MINUTES = 45;
 
-export type DebriefFeeling = "fresh" | "hurts" | "dnf";
-const DEBRIEF_ADJUSTMENT: Record<DebriefFeeling, number> = { fresh: -2, hurts: 3, dnf: 3 };
-
 export interface RecoveryLengthInput {
   eventLoad?: number | null;
   ctl?: number | null;
   durationMinutes?: number | null;
   multiDay?: boolean;
-  debrief?: DebriefFeeling | null;
-  /** Days from the event to the next upcoming event, when there is one. */
   daysToNextEvent?: number | null;
 }
 
@@ -42,15 +36,8 @@ function baseRecoveryDays(input: RecoveryLengthInput): number {
   return DEFAULT_DAYS;
 }
 
-/**
- * Days of recovery after an event: its training load over the athlete's CTL
- * when both are known, else by its duration, adjusted by how the athlete
- * says they feel, kept within 3-21 days, and ended before the lead-up to a
- * next event starts (0 when there's no room for any).
- */
 export function recoveryLengthDays(input: RecoveryLengthInput): number {
-  const adjusted = baseRecoveryDays(input) + (input.debrief ? DEBRIEF_ADJUSTMENT[input.debrief] : 0);
-  const clamped = Math.min(MAX_DAYS, Math.max(MIN_DAYS, adjusted));
+  const clamped = Math.min(MAX_DAYS, Math.max(MIN_DAYS, baseRecoveryDays(input)));
   if (input.daysToNextEvent == null) return clamped;
   const roomBeforeLeadUp = input.daysToNextEvent - NEXT_EVENT_LEAD_UP_DAYS - 1;
   return Math.max(0, Math.min(clamped, roomBeforeLeadUp));
@@ -62,15 +49,6 @@ export interface StoredActivity {
   duration_s?: number | null;
 }
 
-/** The event's own activity: the one on its date with the highest load, or the longest when loads are missing. */
-export function eventActivity<T extends StoredActivity>(activities: T[], eventDate: string): T | null {
-  const onDay = activities.filter((a) => a.date === eventDate);
-  const byLoad = onDay.filter((a) => (a.training_load ?? 0) > 0);
-  const pool = byLoad.length ? byLoad : onDay;
-  const score = (a: T) => (byLoad.length ? a.training_load ?? 0 : a.duration_s ?? 0);
-  return pool.reduce<T | null>((best, a) => (!best || score(a) > score(best) ? a : best), null);
-}
-
 export interface RecoveryEvent {
   name: string;
   date: string;
@@ -78,23 +56,32 @@ export interface RecoveryEvent {
   finishTimeMinutes?: number | null;
 }
 
-/** Everything recoveryLengthDays needs, read from the event, its activity, the latest CTL and the next event. */
+export function lastEventDay(event: RecoveryEvent): string {
+  return lastDayOf(event) ?? event.date;
+}
+
+export function eventActivity<T extends StoredActivity>(activities: T[], event: RecoveryEvent): T | null {
+  const during = activities.filter((a) => !!a.date && a.date >= event.date && a.date <= lastEventDay(event));
+  const withLoad = during.filter((a) => (a.training_load ?? 0) > 0);
+  const pool = withLoad.length ? withLoad : during;
+  const score = (a: T) => (withLoad.length ? a.training_load ?? 0 : a.duration_s ?? 0);
+  return pool.reduce<T | null>((best, a) => (!best || score(a) > score(best) ? a : best), null);
+}
+
 export function recoveryLengthInput(params: {
   event: RecoveryEvent;
   activity: StoredActivity | null;
   ctl?: number | null;
   nextEventDate?: string | null;
-  debrief?: DebriefFeeling | null;
 }): RecoveryLengthInput {
-  const { event, activity, ctl, nextEventDate, debrief } = params;
+  const { event, activity, ctl, nextEventDate } = params;
   const activityMinutes = activity?.duration_s ? activity.duration_s / 60 : null;
   return {
     eventLoad: activity?.training_load ?? null,
     ctl: ctl ?? null,
     durationMinutes: event.finishTimeMinutes ?? activityMinutes,
-    multiDay: !!event.endDate && event.endDate > event.date,
-    debrief: debrief ?? null,
-    daysToNextEvent: nextEventDate ? daysBetween(event.date, nextEventDate) : null,
+    multiDay: lastEventDay(event) > event.date,
+    daysToNextEvent: nextEventDate ? daysBetween(lastEventDay(event), nextEventDate) : null,
   };
 }
 
@@ -140,7 +127,6 @@ function spreadEvenly<T>(items: T[], count: number): T[] {
   return Array.from({ length: Math.min(count, items.length) }, (_, i) => items[Math.floor((i * items.length) / count)]);
 }
 
-/** The recovery week: fixed sessions kept on their days and marked easy, easy sessions on spread-out days, the rest Rest. */
 export function recoveryWeek(schedule: RecoverySchedule): Pick<ProgramOutput, "weeklyStructure" | "sessions"> {
   const minutes = schedule.sessionLengthMinutes && schedule.sessionLengthMinutes > 0
     ? Math.max(15, schedule.sessionLengthMinutes)
@@ -149,8 +135,7 @@ export function recoveryWeek(schedule: RecoverySchedule): Pick<ProgramOutput, "w
     .map((s) => ({ day: normalizeDay(s.day), activity: s.activity }))
     .filter((s): s is { day: Weekday; activity: string } => s.day != null);
   const fixedDays = new Set(fixed.map((s) => s.day));
-  const trainingDays = trainingDaysPerWeek(schedule);
-  const easyDays = spreadEvenly(WEEKDAYS.filter((d) => !fixedDays.has(d)), trainingDays - fixedDays.size);
+  const easyDays = spreadEvenly(WEEKDAYS.filter((d) => !fixedDays.has(d)), trainingDaysPerWeek(schedule) - fixedDays.size);
 
   const sessions = WEEKDAYS.flatMap((day) => {
     const fixedHere = fixed.filter((s) => s.day === day);
@@ -173,10 +158,10 @@ type RecoveryPhase = ProgramOutput["roadmap"][number];
 
 const RECOVERY_NUTRITION = "Eat to appetite and keep protein steady to support recovery.";
 
-function recoveryPhase(eventDate: string, days: number): RecoveryPhase {
+function recoveryPhase(lastDay: string, days: number): RecoveryPhase {
   return {
     phase: RECOVERY_PHASE_NAME,
-    ...phaseDates(addDays(eventDate, 1), addDays(eventDate, days)),
+    ...phaseDates(addDays(lastDay, 1), addDays(lastDay, days)),
     focus: RECOVERY_SUMMARY,
     lifting: "Light technique and mobility only. No heavy or hard sets.",
     running: "Easy zone 1–2 aerobic work only.",
@@ -184,15 +169,15 @@ function recoveryPhase(eventDate: string, days: number): RecoveryPhase {
   };
 }
 
-/** The recovery program: the previous roadmap with the recovery phase after the event, and its easy week. */
 export function recoveryProgram(params: {
-  event: { name: string; date: string };
+  event: RecoveryEvent;
   days: number;
   previousRoadmap: RoadmapPhaseForContinuation[] | null | undefined;
   events: EventOutput[];
   schedule: RecoverySchedule;
 }): ProgramOutput {
   const { event, days, previousRoadmap, events, schedule } = params;
+  const lastDay = lastEventDay(event);
   return {
     title: `${RECOVERY_PHASE_NAME} after ${event.name}`,
     goalSummary: RECOVERY_SUMMARY,
@@ -200,7 +185,7 @@ export function recoveryProgram(params: {
     daysPerWeek: trainingDaysPerWeek(schedule),
     currentState: null,
     events,
-    roadmap: roadmapWithPhaseAfterEvent(normalizeRoadmap(previousRoadmap), event.date, recoveryPhase(event.date, days)),
+    roadmap: roadmapWithPhaseAfterEvent(normalizeRoadmap(previousRoadmap), lastDay, recoveryPhase(lastDay, days)),
     ...recoveryWeek(schedule),
     running: null,
     progressionRules: "No progression this phase. Keep every session easy and finish feeling fresher than you started.",

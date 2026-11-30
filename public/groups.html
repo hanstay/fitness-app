@@ -173,7 +173,7 @@
     document.getElementById("groupSummary").textContent = [
       group.goal,
       `${group.daysPerWeek ?? "?"} days/week`,
-      [...upcoming.map((e) => e.name), ...past.map((e) => `${e.name} (past event)`)].join(", "),
+      [...upcoming.map((e) => e.name), ...past.map((e) => `${e.name} (Past event)`)].join(", "),
       (group.fixedSessions || []).map((s) => `${s.day}: ${s.activity}`).join(", "),
     ].filter(Boolean).join(" · ");
     document.getElementById("editDetailsBtn").style.display = isLeader ? "inline-flex" : "none";

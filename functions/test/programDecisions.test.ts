@@ -358,21 +358,34 @@ describe("recovering after a passed event", () => {
     expect(passedEventToRecoverFrom(undated, [raceDay], "2026-11-20")).toBeNull();
   });
 
+  it("doesn't recover from a tune-up while the event the roadmap builds to is still ahead", () => {
+    const marathonBuild = [{ phase: "Marathon build", startDate: "2026-10-01", endDate: "2026-12-13" }];
+    const events = [{ name: "Half marathon", date: "2026-11-15" }, { name: "Marathon", date: "2026-12-13" }];
+    expect(passedEventToRecoverFrom(marathonBuild, events, "2026-11-17")).toBeNull();
+    expect(passedEventToRecoverFrom(marathonBuild, events, "2026-12-14")).toEqual(events[1]);
+  });
+
+  it("recovers from a multi-day event only once its last day has passed", () => {
+    const stageRace = { name: "Stage race", date: "2026-11-14", endDate: "2026-11-16" };
+    expect(passedEventToRecoverFrom(dated, [stageRace], "2026-11-16")).toBeNull();
+    expect(passedEventToRecoverFrom(dated, [stageRace], "2026-11-17")).toEqual(stageRace);
+  });
+
   const decide = (now: string, extra: Partial<Parameters<typeof decideRegen>[0]> = {}) => decideRegen({
     hasActiveProgram: true, structuralChange: false, force: false, weekReadable: true, now: at(now),
     state: { roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") }, ...extra,
   });
 
   it("recovers instead of redesigning toward the passed event, even after a structural change", () => {
-    const recovery = { eventDate: "2026-11-15", days: 7 };
+    const recovery = { lastEventDay: "2026-11-15", days: 7 };
     expect(decide("2026-11-18", { recovery })).toMatchObject({ mode: "recover", targetPhaseIndex: 3 });
     expect(decide("2026-11-18", { recovery, structuralChange: true }).mode).toBe("recover");
     expect(decide("2026-11-18").mode).toBe("full");
   });
 
   it("skips a recovery that would already be over, or that has no room before a next event", () => {
-    expect(decide("2026-11-25", { recovery: { eventDate: "2026-11-15", days: 7 } }).mode).toBe("full");
-    expect(decide("2026-11-18", { recovery: { eventDate: "2026-11-15", days: 0 } }).mode).toBe("full");
+    expect(decide("2026-11-25", { recovery: { lastEventDay: "2026-11-15", days: 7 } }).mode).toBe("full");
+    expect(decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 0 } }).mode).toBe("full");
   });
 
   it("asks for a general-fitness block once every phase is done and no event is coming up", () => {

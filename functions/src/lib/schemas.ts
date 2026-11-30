@@ -471,6 +471,8 @@ export const memberLayerJsonSchema = {
 export const groupEventInputSchema = z.object({
   name: z.string().min(1).max(120),
   date: z.string().nullable(),
+  endDate: z.string().nullable().optional(),
+  finishTimeMinutes: z.number().positive().nullable().optional(),
 });
 export type GroupEventInput = z.infer<typeof groupEventInputSchema>;
 

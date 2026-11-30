@@ -277,19 +277,21 @@
     }
 
     // ---- Target events ----
-    if ((p.events || []).length) {
-      const eventCard = (e, past) => {
-        const out = past ? null : weeksOut(e.date) ?? e.weeksOut;
+    const { upcoming, past: pastInPlan } = splitEvents(p.events);
+    const statedPast = splitEvents((onGroupPlan ? p.groupSnapshot : p.profileSnapshot)?.events).past;
+    const past = [...statedPast, ...pastInPlan.filter((e) => !statedPast.some((s) => s.name === e.name))];
+    if (upcoming.length || past.length) {
+      const eventCard = (e, isPast) => {
+        const out = isPast ? null : weeksOut(e.date) ?? e.weeksOut;
         const meta = [e.date, out ? `${out} out` : null].filter(Boolean).join(" · ");
         return `<div class="event-card">
           <div class="event-head">
-            <span class="event-name">${esc(e.name)}${past ? ` ${PAST_EVENT_TAG}` : ""}</span>
+            <span class="event-name">${esc(e.name)}${isPast ? ` ${PAST_EVENT_TAG}` : ""}</span>
             ${meta ? `<span class="event-meta">${esc(meta)}</span>` : ""}
           </div>
           ${e.goal ? `<p class="event-goal">${esc(e.goal)}</p>` : ""}
         </div>`;
       };
-      const { upcoming, past } = splitEvents(p.events);
       const cards = [
         ...upcoming.map((e) => eventCard(e, false)),
         ...(past.length ? [`<p class="muted small" style="margin:12px 0 8px">Past events</p>`, ...past.map((e) => eventCard(e, true))] : []),

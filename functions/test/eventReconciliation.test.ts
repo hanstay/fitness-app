@@ -101,4 +101,10 @@ describe("past events", () => {
     expect(isPastEvent({ name: "Hyrox", date: "2026-11-30" }, "2026-11-30")).toBe(false);
     expect(isPastEvent({ name: "Hyrox", date: null }, "2026-11-30")).toBe(false);
   });
+
+  it("keeps a multi-day event upcoming until its last day has passed", () => {
+    const stageRace = { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" };
+    expect(isPastEvent(stageRace, "2026-11-21")).toBe(false);
+    expect(isPastEvent(stageRace, "2026-11-23")).toBe(true);
+  });
 });

@@ -11,10 +11,16 @@ import type { EventOutput } from "./schemas";
 export interface DatedEvent {
   name: string;
   date?: string | null;
+  endDate?: string | null;
+}
+
+export function lastDayOf(event: DatedEvent): string | null {
+  return event.endDate ?? event.date ?? null;
 }
 
 export function isPastEvent(event: DatedEvent, today: string): boolean {
-  return !!event.date && event.date < today;
+  const lastDay = lastDayOf(event);
+  return !!lastDay && lastDay < today;
 }
 
 export function upcomingEvents<T extends DatedEvent>(events: T[] | null | undefined, today: string): T[] {
@@ -25,18 +31,13 @@ export function pastEvents<T extends DatedEvent>(events: T[] | null | undefined,
   return (events ?? []).filter((e) => isPastEvent(e, today));
 }
 
-/**
- * Past events go to the coach as history, never as targets. The goal text is
- * the athlete's own and is never rewritten: when it names a past event, the
- * coach is told that event is done.
- */
 export function formatPastEvents(past: DatedEvent[], goal?: string | null): string {
   if (past.length === 0) return "";
   const lowerGoal = (goal ?? "").toLowerCase();
   const namedInGoal = past.filter((e) => lowerGoal.includes(e.name.trim().toLowerCase()));
   return [
     `Past events (already done: history only, NOT targets; do not plan toward them or list them in "events"):`,
-    ...past.map((e) => `- ${e.name} on ${e.date}`),
+    ...past.map((e) => `- ${e.name} on ${e.date}${e.endDate && e.endDate !== e.date ? ` to ${e.endDate}` : ""}`),
     ...namedInGoal.map((e) => `The goal text mentions ${e.name}, which is already done.`),
   ].join("\n");
 }

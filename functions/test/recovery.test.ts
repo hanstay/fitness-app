@@ -21,12 +21,9 @@ describe("recoveryLengthDays", () => {
     expect(recoveryLengthDays({})).toBe(7);
   });
 
-  it("clamps to 3-21 days, after the debrief adjustment", () => {
+  it("clamps to 3-21 days", () => {
     expect(recoveryLengthDays({ eventLoad: 400, ctl: 10 })).toBe(21);
     expect(recoveryLengthDays({ eventLoad: 10, ctl: 50 })).toBe(3);
-    expect(recoveryLengthDays({ durationMinutes: 20, debrief: "fresh" })).toBe(3);
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, debrief: "fresh" })).toBe(5);
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, debrief: "dnf" })).toBe(10);
   });
 
   it("ends before the lead-up to a next event", () => {
@@ -45,18 +42,19 @@ describe("recoveryLengthInput", () => {
     expect(input.durationMinutes).toBe(100);
   });
 
-  it("reads a multi-day event from its end date and the next event's distance", () => {
+  it("reads a multi-day event from its end date, counting to the next event from its last day", () => {
     const input = recoveryLengthInput({
       event: { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" },
       activity: null,
       nextEventDate: "2027-01-01",
     });
     expect(input.multiDay).toBe(true);
-    expect(input.daysToNextEvent).toBe(42);
+    expect(input.daysToNextEvent).toBe(40);
   });
 });
 
 describe("eventActivity", () => {
+  const race = { name: "Race", date: "2026-11-22" };
   const activities = [
     { date: "2026-11-22", training_load: 20, duration_s: 900 },
     { date: "2026-11-22", training_load: 82, duration_s: 4000 },
@@ -64,16 +62,16 @@ describe("eventActivity", () => {
   ];
 
   it("picks the highest-load activity on the event's date", () => {
-    expect(eventActivity(activities, "2026-11-22")?.training_load).toBe(82);
+    expect(eventActivity(activities, race)?.training_load).toBe(82);
   });
 
   it("picks the longest when loads are missing", () => {
     const noLoads = [{ date: "2026-11-22", duration_s: 900 }, { date: "2026-11-22", duration_s: 4000 }];
-    expect(eventActivity(noLoads, "2026-11-22")?.duration_s).toBe(4000);
+    expect(eventActivity(noLoads, race)?.duration_s).toBe(4000);
   });
 
   it("is null with no activity that day", () => {
-    expect(eventActivity(activities, "2026-11-23")).toBeNull();
+    expect(eventActivity(activities, { name: "Race", date: "2026-11-23" })).toBeNull();
   });
 });
 
@@ -102,5 +100,16 @@ describe("recoveryProgram", () => {
     expect(programSchema.safeParse(program).success).toBe(true);
     expect(program.roadmap[1].endDate).toBe("2026-11-22");
     expect(program.roadmap[2]).toMatchObject({ phase: RECOVERY_PHASE_NAME, startDate: "2026-11-23", endDate: "2026-11-29" });
+  });
+
+  it("starts recovery the day after a multi-day event's last day", () => {
+    const program = recoveryProgram({
+      event: { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" },
+      days: 21,
+      previousRoadmap: [{ phase: "Build", dates: "", startDate: "2026-10-01", endDate: "2026-11-22", focus: "f", lifting: "l", running: null, nutrition: null }],
+      events: [],
+      schedule: { daysPerWeek: 3 },
+    });
+    expect(program.roadmap[1]).toMatchObject({ startDate: "2026-11-23", endDate: "2026-12-13" });
   });
 });
