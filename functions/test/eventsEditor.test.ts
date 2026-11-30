@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error: a browser module with no types
-import { isPastEvent, splitEvents, collectEvents } from "../../public/js/events-editor.js";
+import { isPastEvent, splitEvents, collectEvents, shiftEndDate } from "../../public/js/events-editor.js";
 import { reconcileEvents } from "../src/lib/eventReconciliation";
 
 const TODAY = "2026-11-30";
@@ -57,9 +57,21 @@ describe("collectEvents", () => {
     ]);
   });
 
-  it("drops a kept endDate that would end before a changed date", () => {
+  it("never saves an endDate before the date", () => {
     const rows = [row("Stage race", "2026-12-10", { endDate: "2026-11-03", finishTimeMinutes: 600 })];
     expect(collectEvents(container(rows))).toEqual([{ name: "Stage race", date: "2026-12-10", finishTimeMinutes: 600 }]);
+  });
+});
+
+describe("shiftEndDate", () => {
+  it("moves the end date with a changed date, keeping the span", () => {
+    expect(shiftEndDate("2026-11-03", "2026-11-01", "2026-12-30")).toBe("2027-01-01");
+    expect(shiftEndDate("2026-11-03", "2026-11-01", "2026-10-30")).toBe("2026-11-01");
+  });
+
+  it("has nothing to shift without an end date, or once the date is cleared", () => {
+    expect(shiftEndDate(undefined, "2026-11-01", "2026-12-01")).toBeNull();
+    expect(shiftEndDate("2026-11-03", "2026-11-01", "")).toBeNull();
   });
 });
 

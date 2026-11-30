@@ -21,6 +21,14 @@ export function splitEvents(events, today = localToday()) {
 export const PAST_EVENT_TAG = `<span class="pill past">Past event</span>`;
 
 const KEPT_FIELDS = ["endDate", "finishTimeMinutes"];
+const DAY_MS = 86400000;
+const dayNumber = (isoDate) => Date.parse(`${isoDate}T00:00:00Z`) / DAY_MS;
+
+export function shiftEndDate(endDate, fromDate, toDate) {
+  if (!endDate || !fromDate || !toDate) return null;
+  const shifted = dayNumber(endDate) + dayNumber(toDate) - dayNumber(fromDate);
+  return Number.isFinite(shifted) ? new Date(shifted * DAY_MS).toISOString().slice(0, 10) : null;
+}
 
 function eventRow(event = {}) {
   const row = document.createElement("div");
@@ -49,8 +57,12 @@ function eventRow(event = {}) {
   const showPastTag = () => {
     pastTag.style.display = isPastEvent({ ...row.keptFields, date: dateInput.value }) ? "" : "none";
   };
+  let shownDate = dateInput.value;
   dateInput.addEventListener("change", () => {
-    delete row.keptFields.endDate;
+    const endDate = shiftEndDate(row.keptFields.endDate, shownDate, dateInput.value);
+    if (endDate) row.keptFields.endDate = endDate;
+    else delete row.keptFields.endDate;
+    shownDate = dateInput.value;
     showPastTag();
   });
   showPastTag();

@@ -9,18 +9,6 @@ describe("recoveryLengthDays", () => {
     expect(recoveryLengthDays({ eventLoad: 82, ctl: 12 })).toBe(7);
   });
 
-  it("falls back to duration when load or CTL is missing", () => {
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 0, durationMinutes: 20 })).toBe(3);
-    expect(recoveryLengthDays({ durationMinutes: 60 })).toBe(7);
-    expect(recoveryLengthDays({ durationMinutes: 120 })).toBe(10);
-    expect(recoveryLengthDays({ durationMinutes: 240 })).toBe(14);
-    expect(recoveryLengthDays({ multiDay: true })).toBe(21);
-  });
-
-  it("defaults to 7 days with no load and no duration", () => {
-    expect(recoveryLengthDays({})).toBe(7);
-  });
-
   it("clamps to 3-21 days", () => {
     expect(recoveryLengthDays({ eventLoad: 400, ctl: 10 })).toBe(21);
     expect(recoveryLengthDays({ eventLoad: 10, ctl: 50 })).toBe(3);

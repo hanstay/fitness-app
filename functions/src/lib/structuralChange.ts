@@ -1,3 +1,5 @@
+import { isPastEvent } from "./eventReconciliation";
+
 interface SnapshotEvent {
   name: string;
   date?: string | null;
@@ -21,11 +23,14 @@ function sameStringSet(a?: string[] | null, b?: string[] | null): boolean {
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
-const eventKey = (e: SnapshotEvent) => `${e.name}|${e.date ?? ""}|${e.endDate ?? ""}|${e.finishTimeMinutes ?? ""}`;
+function eventKey(e: SnapshotEvent, today?: string): string {
+  const key = `${e.name}|${e.date ?? ""}`;
+  return today && isPastEvent(e, today) ? key : `${key}|${e.endDate ?? ""}|${e.finishTimeMinutes ?? ""}`;
+}
 
-export function sameEvents(a?: SnapshotEvent[] | null, b?: SnapshotEvent[] | null): boolean {
-  const ea = (a ?? []).map(eventKey).sort();
-  const eb = (b ?? []).map(eventKey).sort();
+export function sameEvents(a?: SnapshotEvent[] | null, b?: SnapshotEvent[] | null, today?: string): boolean {
+  const ea = (a ?? []).map((e) => eventKey(e, today)).sort();
+  const eb = (b ?? []).map((e) => eventKey(e, today)).sort();
   return ea.length === eb.length && ea.every((v, i) => v === eb[i]);
 }
 
@@ -41,7 +46,8 @@ export function sameFixedSessions(
 /** True if any structural input (goal, events, schedule shape, equipment) changed since the snapshot was taken. */
 export function structuralChanged(
   athlete: AthleteProfileSnapshot,
-  snapshot: AthleteProfileSnapshot | null | undefined
+  snapshot: AthleteProfileSnapshot | null | undefined,
+  today?: string
 ): boolean {
   if (!snapshot) return true;
   if ((athlete.goal ?? null) !== (snapshot.goal ?? null)) return true;
@@ -49,7 +55,7 @@ export function structuralChanged(
   if ((athlete.session_length_minutes ?? null) !== (snapshot.session_length_minutes ?? null)) return true;
   if ((athlete.preferred_split ?? null) !== (snapshot.preferred_split ?? null)) return true;
   if (!sameStringSet(athlete.equipment, snapshot.equipment)) return true;
-  if (!sameEvents(athlete.events, snapshot.events)) return true;
+  if (!sameEvents(athlete.events, snapshot.events, today)) return true;
   if (!sameFixedSessions(athlete.fixed_sessions, snapshot.fixed_sessions)) return true;
   return false;
 }

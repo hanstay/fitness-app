@@ -362,7 +362,7 @@ export async function runGenerateProgram(
   const recovery = activeProgram ? await planRecovery(db, uid, activeProgram.roadmap, athlete.events, today) : null;
   const decision = decideRegen({
     hasActiveProgram: activeProgram != null,
-    structuralChange: activeProgram != null && personalStructuralChange(athlete as AthleteProfileSnapshot, activeProgram),
+    structuralChange: activeProgram != null && personalStructuralChange(athlete as AthleteProfileSnapshot, activeProgram, today),
     state: { roadmap: activeProgram?.roadmap, currentPhaseIndex: activeProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,

@@ -31,7 +31,7 @@ export function pastEvents<T extends DatedEvent>(events: T[] | null | undefined,
   return (events ?? []).filter((e) => isPastEvent(e, today));
 }
 
-function eventDates(event: DatedEvent): string {
+export function eventDates(event: DatedEvent): string {
   const { date, endDate } = event;
   return date && endDate && endDate !== date ? `${date} to ${endDate}` : (date ?? endDate ?? "an unknown date");
 }
@@ -57,32 +57,28 @@ export function computeWeeksOut(date: string | null | undefined, today: Date = n
 }
 
 /**
- * Reconciles the model's proposed events against the source of truth. Past
- * events are dropped either way: they're history, not targets.
- * - No group-stated events: keep the model's own list, but recompute every
- *   weeksOut deterministically (the "infer from members' profiles" case).
- * - Group has stated events: use ONLY those (in the group's order), matching
- *   by name (case-insensitive) to reuse the model's "goal" description where
- *   it proposed one for that event, and always recomputing weeksOut.
+ * Takes the group's or the athlete's stated events and keeps only the upcoming
+ * ones, in their order, reusing the model's goal text by name. With none
+ * stated, keeps the model's upcoming events. weeksOut is always recomputed.
  */
 export function reconcileEvents(
   llmEvents: EventOutput[],
-  groupEvents: DatedEvent[],
+  statedEvents: DatedEvent[],
   today: Date = new Date()
 ): EventOutput[] {
   const todayIso = today.toISOString().slice(0, 10);
-  if (groupEvents.length === 0) {
+  if (statedEvents.length === 0) {
     return upcomingEvents(llmEvents, todayIso).map((e) => ({ ...e, weeksOut: computeWeeksOut(e.date, today) }));
   }
   const byName = new Map(llmEvents.map((e) => [e.name.trim().toLowerCase(), e]));
-  return upcomingEvents(groupEvents, todayIso).map((ge) => {
-    const match = byName.get(ge.name.trim().toLowerCase());
+  return upcomingEvents(statedEvents, todayIso).map((stated) => {
+    const match = byName.get(stated.name.trim().toLowerCase());
     return {
-      name: ge.name,
-      date: ge.date ?? null,
-      ...(ge.endDate ? { endDate: ge.endDate } : {}),
-      weeksOut: computeWeeksOut(ge.date, today),
-      goal: match?.goal ?? `Be ready for ${ge.name}.`,
+      name: stated.name,
+      date: stated.date ?? null,
+      ...(stated.endDate ? { endDate: stated.endDate } : {}),
+      weeksOut: computeWeeksOut(stated.date, today),
+      goal: match?.goal ?? `Be ready for ${stated.name}.`,
     };
   });
 }

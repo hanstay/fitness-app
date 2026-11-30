@@ -4,7 +4,7 @@
 // design this implements.
 
 import { localDate } from "./timeZone";
-import { addDays } from "./checkinFormat";
+import { addDays, daysBetween } from "./checkinFormat";
 import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "./eventReconciliation";
 import { AthleteProfileSnapshot, sameEvents, sameFixedSessions, structuralChanged } from "./structuralChange";
 
@@ -221,15 +221,18 @@ export function passedEventToRecoverFrom<T extends DatedEvent>(
   const phases = roadmap ?? [];
   if (!isDated(phases)) return null;
   const { startDate: lastStart, endDate: lastEnd } = phases[phases.length - 1] as { startDate: string; endDate: string };
-  const targetWindowEnd = addDays(lastEnd, TARGET_AFTER_ROADMAP_DAYS);
-  const targetStillAhead = upcomingEvents(events, today).some((e) => {
-    const day = e.date ?? lastDayOf(e);
-    return !!day && day <= targetWindowEnd;
-  });
-  if (targetStillAhead) return null;
-  return pastEvents(events, today)
+  const passed = pastEvents(events, today)
     .filter((e) => (lastDayOf(e) as string) >= lastStart)
     .reduce<T | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
+  if (!passed) return null;
+  const passedGap = daysBetween(lastDayOf(passed) as string, lastEnd);
+  const targetStillAhead = upcomingEvents(events, today).some((e) => {
+    const day = e.date ?? lastDayOf(e);
+    if (!day) return false;
+    const gap = daysBetween(lastEnd, day);
+    return gap <= TARGET_AFTER_ROADMAP_DAYS && gap < passedGap;
+  });
+  return targetStillAhead ? null : passed;
 }
 
 export function roadmapWithPhaseAfterEvent<T extends RoadmapPhaseForDecision>(
@@ -255,26 +258,31 @@ export interface ActiveProgramForDecision {
 }
 
 /** Personal path: anything structural changed since the active program was generated? */
-export function personalStructuralChange(athlete: AthleteProfileSnapshot, activeProgram: ActiveProgramForDecision): boolean {
-  return structuralChanged(athlete, activeProgram.profileSnapshot);
+export function personalStructuralChange(
+  athlete: AthleteProfileSnapshot,
+  activeProgram: ActiveProgramForDecision,
+  today?: string
+): boolean {
+  return structuralChanged(athlete, activeProgram.profileSnapshot, today);
 }
 
 export interface GroupDetailsSnapshot {
   goal?: string | null;
   daysPerWeek?: number | null;
-  events?: Array<{ name: string; date?: string | null }> | null;
+  events?: AthleteProfileSnapshot["events"];
   fixedSessions?: Array<{ day: string; activity: string }> | null;
 }
 
 /** True if the group leader changed goal/daysPerWeek/events/fixedSessions since the snapshot was taken. */
 export function groupDetailsChanged(
   group: GroupDetailsSnapshot,
-  snapshot: GroupDetailsSnapshot | null | undefined
+  snapshot: GroupDetailsSnapshot | null | undefined,
+  today?: string
 ): boolean {
   if (!snapshot) return true;
   if ((group.goal ?? null) !== (snapshot.goal ?? null)) return true;
   if ((group.daysPerWeek ?? null) !== (snapshot.daysPerWeek ?? null)) return true;
-  if (!sameEvents(group.events, snapshot.events)) return true;
+  if (!sameEvents(group.events, snapshot.events, today)) return true;
   if (!sameFixedSessions(group.fixedSessions, snapshot.fixedSessions)) return true;
   return false;
 }
@@ -295,13 +303,14 @@ export function groupStructuralChange(params: {
   memberAthletes: Record<string, AthleteProfileSnapshot>;
   group: GroupDetailsSnapshot;
   activeProgram: ActiveGroupProgramForDecision;
+  today?: string;
 }): boolean {
-  const { memberAthletes, group, activeProgram } = params;
-  if (groupDetailsChanged(group, activeProgram.groupSnapshot)) return true;
+  const { memberAthletes, group, activeProgram, today } = params;
+  if (groupDetailsChanged(group, activeProgram.groupSnapshot, today)) return true;
   const snapshots = activeProgram.profileSnapshots ?? {};
   for (const [uid, athlete] of Object.entries(memberAthletes)) {
     if (!(uid in snapshots)) return true; // new member, never snapshotted
-    if (structuralChanged(athlete, snapshots[uid])) return true;
+    if (structuralChanged(athlete, snapshots[uid], today)) return true;
   }
   return false;
 }

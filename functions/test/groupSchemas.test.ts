@@ -21,6 +21,7 @@ describe("groupEventInputSchema", () => {
     ["a multi-day event", { name: "Stage race", date: "2026-12-06", endDate: "2026-12-08" }],
     ["a one-day event whose endDate is its date", { name: "Race", date: "2026-12-06", endDate: "2026-12-06" }],
     ["a finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: 95.5 }],
+    ["a finish time of a whole week", { name: "Race", date: "2026-12-06", finishTimeMinutes: 10080 }],
     ["null optional fields", { name: "Race", date: null, endDate: null, finishTimeMinutes: null }],
   ])("accepts %s", (_, event) => {
     expect(groupEventInputSchema.safeParse(event).success).toBe(true);
@@ -28,6 +29,7 @@ describe("groupEventInputSchema", () => {
 
   it.each([
     ["a zero finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: 0 }],
+    ["a finish time over a week", { name: "Race", date: "2026-12-06", finishTimeMinutes: 10081 }],
     ["a negative finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: -10 }],
     ["an empty name", { name: "", date: "2026-12-06" }],
   ])("rejects %s", (_, event) => {

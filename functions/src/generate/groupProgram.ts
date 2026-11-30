@@ -17,7 +17,7 @@ import {
   decideRegen, groupStructuralChange, roadmapForAdvance, buildContinuationText, normalizeRoadmap, AthleteProfileSnapshot,
   REBUILD_CHANGE_NOTE,
 } from "../lib/programDecisions";
-import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
+import { eventDates, formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
 import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
 import { planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
@@ -141,7 +141,7 @@ function buildGroupProfileText(
   return Object.entries(memberAthletes)
     .map(([uid, a], i) => {
       const eventLines = upcomingEvents(a.events, today).map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n") || "  none listed";
-      const pastLines = pastEvents(a.events, today).map((e) => `  - ${e.name} on ${e.date}`);
+      const pastLines = pastEvents(a.events, today).map((e) => `  - ${e.name} on ${eventDates(e)}`);
       return [
         `Member ${i + 1} (uid ${uid}):`,
         `  Equipment: ${(a.equipment || []).join(", ") || "assume standard commercial gym"}`,
@@ -297,6 +297,7 @@ export async function runGenerateGroupProgram(
       memberAthletes,
       group: { goal: group.goal, daysPerWeek: group.daysPerWeek, events: group.events, fixedSessions: group.fixedSessions },
       activeProgram: { profileSnapshots: activeGroupProgram.profileSnapshots, groupSnapshot: activeGroupProgram.groupSnapshot },
+      today: groupToday,
     }),
     state: { roadmap: activeGroupProgram?.roadmap, currentPhaseIndex: activeGroupProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,

@@ -365,6 +365,12 @@ describe("recovering after a passed event", () => {
     expect(passedEventToRecoverFrom(marathonBuild, events, "2026-12-14")).toEqual(events[1]);
   });
 
+  it("recovers from the target when the next event after the roadmap is further from its end than the target", () => {
+    const peak = [{ phase: "Peak", startDate: "2026-11-01", endDate: "2026-11-29" }];
+    const marathon = { name: "Marathon", date: "2026-11-22" };
+    expect(passedEventToRecoverFrom(peak, [marathon, { name: "Half marathon", date: "2026-12-12" }], "2026-11-24")).toEqual(marathon);
+  });
+
   it("doesn't recover from a tune-up when the target falls shortly after the roadmap's end", () => {
     const taper = [{ phase: "Taper", startDate: "2026-11-11", endDate: "2026-12-18" }];
     const tuneUp = { name: "10k", date: "2026-12-01" };
@@ -405,7 +411,6 @@ describe("recovering after a passed event", () => {
 
   it("moves on instead of recovering when the athlete asks for the next phase", () => {
     const d = decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 7 }, force: true });
-    expect(d.mode).not.toBe("recover");
     expect(d).toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
   });
 
@@ -425,5 +430,28 @@ describe("recovering after a passed event", () => {
   it("asks for a general-fitness block once every phase is done and no event is coming up", () => {
     const text = buildContinuationText({ mode: "full", roadmap: dated, targetIndex: 3, reason: "r", hasUpcomingEvent: false });
     expect(text).toContain("4-week general-fitness block");
+  });
+});
+
+describe("structuralChanged for an event's end date and finish time", () => {
+  const today = "2026-11-30";
+  const withEvents = (events: AthleteSnapshotEvents) => ({ ...baseAthlete, events });
+  type AthleteSnapshotEvents = Array<{ name: string; date?: string | null; endDate?: string | null; finishTimeMinutes?: number | null }>;
+
+  it("counts a changed end date or finish time on an upcoming event", () => {
+    const race = { name: "Stage race", date: "2026-12-10", endDate: "2026-12-12" };
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-12-13" }]), withEvents([race]), today)).toBe(true);
+    expect(structuralChanged(withEvents([{ ...race, finishTimeMinutes: 300 }]), withEvents([race]), today)).toBe(true);
+  });
+
+  it("ignores a finish time or end date added to a past event", () => {
+    const race = { name: "Hyrox", date: "2026-11-22" };
+    expect(structuralChanged(withEvents([{ ...race, finishTimeMinutes: 85 }]), withEvents([race]), today)).toBe(false);
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-11-23" }]), withEvents([race]), today)).toBe(false);
+  });
+
+  it("counts an end date that makes a past event upcoming again", () => {
+    const race = { name: "Stage race", date: "2026-11-28" };
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-12-01" }]), withEvents([race]), today)).toBe(true);
   });
 });

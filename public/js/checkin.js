@@ -14,6 +14,7 @@ import { isStale } from "./plan-updates.js";
 import { initCheckinNotes, followUpsToSend, clearFollowUpPicks } from "./checkin-notes.js";
 import { initCheckinQuestions, refreshCheckinQuestions } from "./checkin-questions.js";
 import { loadCurrentProgram } from "./current-program.js";
+import { localToday } from "./events-editor.js";
 import { planUpdateReadiness } from "./plan-update-readiness.js";
 
 const session = await requireOnboarded();
@@ -250,7 +251,7 @@ function renderGenerationStatus() {
     ? planUpdateReadiness({
       summary: s,
       plan: plan.current,
-      profileChanged: plan.current != null && structuralChanged(plan.athlete ?? {}, plan.current.profileSnapshot),
+      profileChanged: plan.current != null && structuralChanged(plan.athlete ?? {}, plan.current.profileSnapshot, localToday()),
       hevyImporting,
       icuSyncing,
       startNextPhase: forceRegenCheck.checked,
