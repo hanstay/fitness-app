@@ -102,14 +102,16 @@ function formatDuration(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+function formatDistance(km: number, seconds: number | null | undefined): string {
+  const distance = `${round1(km * 1000)}m`;
+  return seconds ? `${distance} in ${formatDuration(seconds)}` : distance;
+}
+
 function formatSet(s: HevySet): string {
   let core: string;
   if (s.weight_kg && s.reps) core = `${round1(s.weight_kg)}kg×${s.reps}`;
   else if (s.reps) core = `${s.reps} reps`;
-  else if (s.distance_km) {
-    const distance = `${round1(s.distance_km * 1000)}m`;
-    core = s.duration_seconds ? `${distance} in ${formatDuration(s.duration_seconds)}` : distance;
-  }
+  else if (s.distance_km) core = formatDistance(s.distance_km, s.duration_seconds);
   else if (s.duration_seconds) core = formatDuration(s.duration_seconds);
   else core = "set";
   if (s.weight_kg && !s.reps && (s.distance_km || s.duration_seconds)) core = `${round1(s.weight_kg)}kg ${core}`;
