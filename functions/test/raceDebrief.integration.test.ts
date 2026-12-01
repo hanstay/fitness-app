@@ -476,7 +476,7 @@ describe("generateRaceDebrief", () => {
       expect(rejected).toEqual([
         ["extractStructuredJson output failed validation", { toolName: "record_race_debrief", attempt: 0, issues: [{ path: "limiter.cause", code: "invalid_enum_value" }] }],
       ]);
-      const logged = JSON.stringify(mockLogger.warn.mock.calls);
+      const logged = JSON.stringify([mockLogger.info, mockLogger.warn, mockLogger.error].flatMap((m) => m.mock.calls));
       expect(logged).not.toContain(badCause);
       expect(logged).not.toContain(secretEvidence);
       expect(logged).not.toContain(modelOutput.result);

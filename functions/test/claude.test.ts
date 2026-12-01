@@ -22,7 +22,9 @@ const schema = z.object({ value: z.number().min(0) });
 
 beforeEach(() => {
   mockCreate.mockReset();
+  mockLogger.info.mockReset();
   mockLogger.warn.mockReset();
+  mockLogger.error.mockReset();
   process.env.ANTHROPIC_API_KEY = "test-key";
 });
 
