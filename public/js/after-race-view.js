@@ -72,6 +72,12 @@ export function debriefSaveFailure(err) {
   return { message, saved: err?.code === "functions/failed-precondition" && message.includes(ANSWERS_SAVED) };
 }
 
+export function debriefWriteFailure(failures) {
+  return failures < 2
+    ? { message: "Your answers are saved. The debrief couldn't be written just now.", canRetry: true }
+    : { message: "The debrief couldn't be written. Your answers are saved; try again later.", canRetry: false };
+}
+
 export function formatFinishTime(minutes) {
   if (minutes == null) return null;
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;

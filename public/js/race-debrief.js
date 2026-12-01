@@ -6,7 +6,7 @@ import { requireOnboarded } from "./auth-guard.js";
 import { bindMessages } from "./ui-messages.js";
 import { loadAfterRace, timeZone } from "./after-race.js";
 import {
-  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, failureMessage,
+  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, debriefWriteFailure, failureMessage,
 } from "./after-race-view.js";
 
 const session = await requireOnboarded();
@@ -160,7 +160,7 @@ async function afterSaveError(err, done) {
   showError(failure.message);
 }
 
-async function renderRead({ event, past }) {
+async function renderRead({ event, past }, failures = 0) {
   body.innerHTML = `<section><div class="state-box" role="status" aria-live="polite"><span class="spinner lg"></span><p style="margin-top:12px">Writing your debrief…</p></div></section>`;
   try {
     const { data } = await httpsCallable(functions, "generateRaceDebrief", { timeout: GENERATE_TIMEOUT_MS })({ eventKey: event.key, timeZone: timeZone() });
@@ -173,11 +173,12 @@ async function renderRead({ event, past }) {
     ${goToday}`;
   } catch (err) {
     console.error("[debrief] couldn't write the debrief", err);
+    const failure = debriefWriteFailure(failures + 1);
     body.innerHTML = `<section><div class="state-box">
-      <p>Your answers are saved. The debrief couldn't be written just now.</p>
-      <button class="btn secondary" type="button" id="retryDebrief">Try again</button>
+      <p>${esc(failure.message)}</p>
+      ${failure.canRetry ? `<button class="btn secondary" type="button" id="retryDebrief">Try again</button>` : ""}
     </div></section>`;
-    document.getElementById("retryDebrief").addEventListener("click", () => renderRead({ event, past }));
+    document.getElementById("retryDebrief")?.addEventListener("click", () => renderRead({ event, past }, failures + 1));
   }
 }
 
