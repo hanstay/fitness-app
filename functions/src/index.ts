@@ -36,3 +36,4 @@ export { addFeedbackNote, removeFeedbackNote, updateFeedbackNoteGroup, followUpF
 export { getCheckinQuestions, answerCheckinQuestion } from "./checkin/checkinQuestions";
 export { suggestExerciseSwaps, applyExerciseSwap, undoExerciseSwap } from "./feedback/exerciseSwap";
 export { moveProgramDay } from "./feedback/moveDay";
+export { getAfterRace, saveRaceDebrief, generateRaceDebrief, setNextGoal } from "./checkin/raceDebrief";

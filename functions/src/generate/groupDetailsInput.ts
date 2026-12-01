@@ -9,7 +9,7 @@ import { localDate } from "../lib/timeZone";
 const MAX_UPCOMING_GROUP_EVENTS = 10;
 const MAX_GROUP_EVENTS = 50;
 
-const groupEventsSchema = z.array(groupEventInputSchema)
+export const groupEventsSchema = z.array(groupEventInputSchema)
   .max(MAX_GROUP_EVENTS)
   .refine((events) => upcomingEvents(events, localDate(new Date())).length <= MAX_UPCOMING_GROUP_EVENTS, {
     message: `At most ${MAX_UPCOMING_GROUP_EVENTS} upcoming events.`,

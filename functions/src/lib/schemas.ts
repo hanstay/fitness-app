@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { WEEKDAYS } from "./days";
+import { validTimeZone } from "./timeZone";
 
 export const bodyScanExtractionSchema = z.object({
   weight_kg: z.number().min(20).max(300).nullable(),
@@ -475,7 +476,7 @@ const isoDateSchema = z.string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, REAL_DATE_MESSAGE)
   .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), REAL_DATE_MESSAGE);
 
-const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
+export const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
 
 export const groupEventInputSchema = z.object({
   name: z.string().min(1).max(120),
@@ -490,6 +491,109 @@ export const groupEventInputSchema = z.object({
   path: ["endDate"],
 });
 export type GroupEventInput = z.infer<typeof groupEventInputSchema>;
+
+const timeZoneSchema = z.string().refine((zone) => !!validTimeZone(zone), "Unknown time zone.");
+const eventKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}_[0-9a-f]{10}$/, "Unknown event.");
+
+export const raceDebriefAnswersSchema = z.object({
+  outcome: z.enum(["better", "asHoped", "tougher", "didNotFinish", "didNotRace"]),
+  finishTimeMinutes: z.number()
+    .positive("Finish time should be more than zero.")
+    .max(MAX_FINISH_TIME_MINUTES, "Finish time looks too long.")
+    .nullable(),
+  heldBack: z.string().max(500, "Keep it under 500 characters.").nullable(),
+  body: z.enum(["fresh", "sore", "hurts"]),
+  next: z.enum(["anotherEvent", "keepFit", "takeBreak"]),
+}).strict();
+export type RaceDebriefAnswers = z.infer<typeof raceDebriefAnswersSchema>;
+
+export const saveRaceDebriefInputSchema = z.union([
+  z.object({
+    eventKey: eventKeySchema,
+    answers: raceDebriefAnswersSchema.refine((a) => a.outcome !== "didNotRace" || a.finishTimeMinutes == null, {
+      message: "No finish time for a race you didn't start.",
+      path: ["finishTimeMinutes"],
+    }),
+    timeZone: timeZoneSchema,
+  }).strict(),
+  z.object({ eventKey: eventKeySchema, skip: z.literal(true), timeZone: timeZoneSchema }).strict(),
+]);
+export type SaveRaceDebriefInput = z.infer<typeof saveRaceDebriefInputSchema>;
+
+export const raceDebriefRequestSchema = z.object({ eventKey: eventKeySchema, timeZone: timeZoneSchema }).strict();
+
+export const afterRaceRequestSchema = z.object({ timeZone: timeZoneSchema }).strict();
+
+export const nextGoalInputSchema = z.discriminatedUnion("choice", [
+  z.object({
+    eventKey: eventKeySchema,
+    choice: z.literal("event"),
+    event: groupEventInputSchema.refine((e) => !!(e.date ?? e.endDate), { message: "Add a date.", path: ["date"] }),
+    timeZone: timeZoneSchema,
+  }).strict(),
+  z.object({ eventKey: eventKeySchema, choice: z.literal("noEvent"), timeZone: timeZoneSchema }).strict(),
+]);
+export type NextGoalInput = z.infer<typeof nextGoalInputSchema>;
+
+const DEBRIEF_SECTION_MAX = 800;
+const DEBRIEF_EVIDENCE_MAX = 1500;
+export const RACE_LIMITERS = ["fitness", "fatigue", "pacing", "strength", "technique", "injury", "unclear"] as const;
+
+const wordCut = (text: string, max: number) => text.slice(0, max).replace(/\s+\S*$/, "").trimEnd();
+
+function clipEvidence(text: string): string {
+  if (text.length <= DEBRIEF_EVIDENCE_MAX) return text;
+  const head = text.slice(0, DEBRIEF_EVIDENCE_MAX);
+  const lastSentence = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  return lastSentence > DEBRIEF_EVIDENCE_MAX / 2 ? head.slice(0, lastSentence + 1) : wordCut(text, DEBRIEF_EVIDENCE_MAX);
+}
+
+function clipSection(text: string): string {
+  if (text.length <= DEBRIEF_SECTION_MAX) return text;
+  const head = text.slice(0, DEBRIEF_SECTION_MAX + 1);
+  const ends = [...head.matchAll(/[.!?](?=\s|$)/g)].map((m) => m.index! + 1).filter((end) => end <= DEBRIEF_SECTION_MAX);
+  const lastEnd = ends[ends.length - 1];
+  return lastEnd ? head.slice(0, lastEnd) : `${wordCut(text, DEBRIEF_SECTION_MAX - 1)}…`;
+}
+
+const debriefSection = z.string().trim().min(1).transform(clipSection);
+const debriefEvidence = z.string().trim().min(1).transform(clipEvidence);
+
+export const raceDebriefOutputSchema = z.object({
+  result: debriefSection,
+  wentWell: debriefSection,
+  limitedYou: debriefSection,
+  leadUp: debriefSection.nullable(),
+  limiter: z.object({ cause: z.enum(RACE_LIMITERS), evidence: debriefEvidence }),
+});
+export type RaceDebriefOutput = z.infer<typeof raceDebriefOutputSchema>;
+
+const debriefSectionJson = { type: "string", minLength: 1 };
+
+export const raceDebriefOutputJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    result: { ...debriefSectionJson, description: "How the race went, leading with the athlete's own answers. 1-2 short, plain sentences, under 40 words." },
+    wentWell: { ...debriefSectionJson, description: "What went well. 1-2 short, plain sentences, under 40 words." },
+    limitedYou: { ...debriefSectionJson, description: "What held the athlete back, in plain words. 1-2 short sentences, under 40 words, no blame." },
+    leadUp: {
+      type: ["string", "null"], minLength: 1,
+      description: "How the weeks before the race set it up. 1-2 short sentences, under 40 words. null when there is under two weeks of lead-up data.",
+    },
+    limiter: {
+      type: "object",
+      additionalProperties: false,
+      description: "For the coach only, never shown: the main cause of what limited the race, and the data behind it.",
+      properties: {
+        cause: { type: "string", enum: [...RACE_LIMITERS] },
+        evidence: { ...debriefSectionJson, description: "The data behind the cause. Under 120 words." },
+      },
+      required: ["cause", "evidence"],
+    },
+  },
+  required: ["result", "wentWell", "limitedYou", "leadUp", "limiter"],
+};
 
 export const groupFixedSessionInputSchema = z.object({
   day: z.string().min(1),

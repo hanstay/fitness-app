@@ -1,0 +1,154 @@
+// What happens after a target event: which event the athlete is coming back
+// from, how their answers change the length of the Recover & Reset phase,
+// and whether the next-goal card is still open. Pure, no Firebase imports;
+// the callables are in checkin/raceDebrief.ts.
+import { createHash } from "node:crypto";
+import { addDays, daysBetween, shortDate } from "./checkinFormat";
+import { DatedEvent, isPastEvent, lastDayOf } from "./eventReconciliation";
+import { RoadmapPhaseForDecision, passedEventToRecoverFrom, phaseDates } from "./programDecisions";
+import { MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, daysBeforeNextEventLeadUp } from "./recovery";
+import type { RaceDebriefAnswers } from "./schemas";
+
+const MIN_RECOVERY_DAYS = 3;
+const FRESH_DAYS = -2;
+const CAREFUL_DAYS = 3;
+const HURT_EASY_DAYS = 3;
+export const AFTER_RACE_WINDOW_DAYS = 60;
+
+export interface AfterRaceEvent {
+  key: string;
+  name: string;
+  date: string;
+  endDate: string | null;
+}
+
+export interface NextGoal {
+  choice: "event" | "noEvent";
+  at: unknown;
+}
+
+const normalName = (name: string) => name.trim().toLowerCase();
+
+export function eventKey(event: DatedEvent): string {
+  const hash = createHash("sha1").update(normalName(event.name)).digest("hex").slice(0, 10);
+  return `${event.date ?? event.endDate}_${hash}`;
+}
+
+function asAfterRaceEvent(event: DatedEvent): AfterRaceEvent {
+  return { key: eventKey(event), name: event.name, date: (event.date ?? event.endDate) as string, endDate: event.endDate ?? null };
+}
+
+export function recoveryPhaseIndex(roadmap: RoadmapPhaseForDecision[] | null | undefined, lastDay: string): number {
+  return (roadmap ?? []).findIndex((p) => p.phase === RECOVERY_PHASE_NAME && p.startDate === addDays(lastDay, 1) && !!p.endDate);
+}
+
+function recoveringFrom(roadmap: RoadmapPhaseForDecision[] | null | undefined, events: DatedEvent[], today: string): DatedEvent[] {
+  const passed = passedEventToRecoverFrom(roadmap, events, today);
+  const withRecovery = events.filter((e) => isPastEvent(e, today) && recoveryPhaseIndex(roadmap, lastDayOf(e) as string) >= 0);
+  return passed ? [passed, ...withRecovery] : withRecovery;
+}
+
+export interface PlanSnapshot {
+  roadmap?: RoadmapPhaseForDecision[] | null;
+  events?: DatedEvent[] | null;
+}
+
+/**
+ * The target event the athlete is coming back from on their own `today`:
+ * the latest one that has passed in the plan (current or recent), or that
+ * already has a debrief. Tune-ups, and events moved into the future, give none.
+ */
+export function findAfterRaceEvent(params: {
+  roadmap: RoadmapPhaseForDecision[] | null | undefined;
+  events: DatedEvent[] | null | undefined;
+  today: string;
+  history?: PlanSnapshot[];
+  debriefed?: DatedEvent[];
+}): AfterRaceEvent | null {
+  const { roadmap, today, history = [], debriefed = [] } = params;
+  const events = params.events ?? [];
+  const current = new Set(events.map((e) => normalName(e.name)));
+  const candidates = [
+    ...recoveringFrom(roadmap, events, today),
+    ...history.flatMap((h) => recoveringFrom(h.roadmap, (h.events ?? []).filter((e) => !current.has(normalName(e.name))), today)),
+    ...debriefed.filter((e) => isPastEvent(e, today)),
+  ];
+  const oldest = addDays(today, -AFTER_RACE_WINDOW_DAYS);
+  const latest = candidates
+    .filter((e) => (lastDayOf(e) as string) >= oldest)
+    .reduce<DatedEvent | null>((best, e) => (!best || (lastDayOf(e) as string) > (lastDayOf(best) as string) ? e : best), null);
+  return latest ? asAfterRaceEvent(latest) : null;
+}
+
+type Answer = Pick<RaceDebriefAnswers, "outcome" | "body">;
+
+export function recoveryAdjustDays(answers: Answer): number {
+  if (answers.outcome === "didNotFinish" || answers.body === "hurts") return CAREFUL_DAYS;
+  return answers.body === "fresh" ? FRESH_DAYS : 0;
+}
+
+export function groupAdjustment(answers: Answer[]): number {
+  if (!answers.length) return 0;
+  const days = answers.map(recoveryAdjustDays);
+  if (days.includes(CAREFUL_DAYS)) return CAREFUL_DAYS;
+  return days.every((d) => d === FRESH_DAYS) ? FRESH_DAYS : 0;
+}
+
+/**
+ * The Recover & Reset phase's last day: the base length plus the answers'
+ * adjustment, kept to 3–21 days, short of the next event's lead-up, and
+ * never before today. Null when the next event leaves no room at all.
+ */
+export function adjustedRecoveryEnd(params: {
+  lastDay: string;
+  baseDays: number;
+  adjustDays: number;
+  today: string;
+  nextEventDate: string | null;
+}): string | null {
+  const { lastDay, baseDays, adjustDays, today, nextEventDate } = params;
+  let days = Math.min(MAX_RECOVERY_DAYS, Math.max(MIN_RECOVERY_DAYS, baseDays + adjustDays));
+  if (nextEventDate) days = Math.min(days, daysBeforeNextEventLeadUp(daysBetween(lastDay, nextEventDate)));
+  if (days <= 0) return null;
+  const end = addDays(lastDay, days);
+  return end < today ? today : end;
+}
+
+export function didNotRaceRecoveryEnd(params: { today: string; body: RaceDebriefAnswers["body"] }): string {
+  return params.body === "hurts" ? addDays(params.today, HURT_EASY_DAYS - 1) : params.today;
+}
+
+export function withRecoveryEnd<T extends RoadmapPhaseForDecision>(roadmap: T[], index: number, end: string): T[] {
+  return roadmap.map((p, i) => (i === index ? { ...p, ...phaseDates(p.startDate as string, end) } : p));
+}
+
+export function nextEventAfter<T extends DatedEvent>(events: T[] | null | undefined, lastDay: string, today: string): T | null {
+  const startOf = (e: DatedEvent) => (e.date ?? lastDayOf(e)) as string;
+  return (events ?? [])
+    .filter((e) => lastDayOf(e) && !isPastEvent(e, today) && startOf(e) > lastDay)
+    .sort((a, b) => startOf(a).localeCompare(startOf(b)))[0] ?? null;
+}
+
+export function nextGoalOpen(params: {
+  event: { date: string; endDate?: string | null };
+  events: DatedEvent[] | null | undefined;
+  today: string;
+  nextGoal: NextGoal | null | undefined;
+}): boolean {
+  const { event, events, today, nextGoal } = params;
+  if (nextGoal) return false;
+  return !nextEventAfter(events, event.endDate ?? event.date, today);
+}
+
+export function debriefNextLine(params: {
+  next: RaceDebriefAnswers["next"];
+  recoveryEnd: string | null;
+  nextEvent: { name: string; date?: string | null } | null;
+}): string {
+  const { next, recoveryEnd, nextEvent } = params;
+  const easy = recoveryEnd ? `Easy days until ${shortDate(recoveryEnd)}` : "A few easy days first";
+  if (nextEvent) return `${easy}, then you build toward ${nextEvent.name}.`;
+  if (next === "anotherEvent") return `${easy}. Add your next event when you're ready.`;
+  if (next === "takeBreak") return `${easy}. After that, take the break you need.`;
+  return `${easy}, then back to regular training.`;
+}

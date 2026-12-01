@@ -3,7 +3,7 @@
 // already parsed, schema-shaped JSON, not free text to hope-and-parse). Used by
 // parseBodyScan, generateProgram, and generateMealPlan.
 import Anthropic from "@anthropic-ai/sdk";
-import type { ZodSchema } from "zod";
+import type { ZodIssue, ZodSchema } from "zod";
 import * as logger from "firebase-functions/logger";
 import { estimateCostUsd } from "./pricing";
 
@@ -37,6 +37,13 @@ function lowestThinking(model: string): Anthropic.Messages.ThinkingConfigParam {
 // Ceiling for the larger max_tokens a truncated call is retried with. Kept
 // under the non-streaming request limits the SDK enforces.
 const MAX_TOKENS_CEILING = 16000;
+
+export class StructuredOutputError extends Error {
+  constructor(message: string, readonly issues: ZodIssue[]) {
+    super(message);
+    this.name = "StructuredOutputError";
+  }
+}
 
 interface ExtractJsonParams<T> {
   system: string;
@@ -112,6 +119,7 @@ export async function extractStructuredJson<T>(params: ExtractJsonParams<T>): Pr
   const messages: Anthropic.Messages.MessageParam[] = [{ role: "user", content }];
   let maxTokens = params.maxTokens ?? 4096;
   let lastError = "";
+  let lastIssues: ZodIssue[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const startedAt = Date.now();
     const response = await anthropic.messages.create(
@@ -182,8 +190,10 @@ export async function extractStructuredJson<T>(params: ExtractJsonParams<T>): Pr
         return decoded.data;
       }
       lastError = parsed.error.message;
+      lastIssues = parsed.error.issues;
     } else {
       lastError = "Model did not return a tool call.";
+      lastIssues = [];
     }
 
     // Feed the failure back as a proper assistant turn before the retry's
@@ -215,5 +225,5 @@ export async function extractStructuredJson<T>(params: ExtractJsonParams<T>): Pr
     });
   }
 
-  throw new Error(`Claude output failed validation after retry: ${lastError}`);
+  throw new StructuredOutputError(`Claude output failed validation after retry: ${lastError}`, lastIssues);
 }
