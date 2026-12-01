@@ -690,4 +690,51 @@ describe("easy days after a group's tune-up race", () => {
       vi.setSystemTime(PINNED_NOW);
     }
   });
+
+  it("keeps a member's hard load notes off a fixed session's easy day, and keeps them for when the day is back", async () => {
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>>; sessions: Array<{ day: string; exercises: Array<Record<string, unknown>> }> };
+    const build = { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-11-29" };
+    const clubRun = (s: { day: string; exercises: Array<Record<string, unknown>> }) =>
+      s.day === "Tuesday" ? { ...s, label: "Club run", exercises: [{ ...s.exercises[0], name: "Club run", reps: "60 min" }] } : s;
+    const hardNote = "6x800m at 3:50/km";
+    const layer = FIXTURES.record_member_layer as { sessionLoads: Array<{ day: string }> };
+    await seedGroup("gf", ["a", "b"], {
+      events: [{ name: "Half", date: "2026-09-12" }, { name: "Marathon", date: "2026-11-29" }],
+      fixedSessions: [{ day: "Tuesday", activity: "Club run" }],
+    });
+    await seedMember("a", "a", "gf");
+    await seedMember("b", "b", "gf");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) => {
+      if (params.toolName === "record_group_program") return { ...fixture, roadmap: [build], sessions: fixture.sessions.map(clubRun) };
+      if (params.toolName === "record_member_layer") {
+        return {
+          ...(await defaultFixtureResponse(params) as object),
+          sessionLoads: layer.sessionLoads.map((l) => (l.day === "Tuesday" ? { day: "Tuesday", exercises: [{ name: "Club run", load_note: hardNote }] } : l)),
+        };
+      }
+      return defaultFixtureResponse(params);
+    });
+    const tuesday = (sessions: Array<{ day: string }>) => sessions.find((s) => s.day === "Tuesday") as { label: string; exercises: Array<{ load_note: string | null }> };
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      vi.setSystemTime(PINNED_NOW);
+
+      const during = await runGenerateProgram("b");
+
+      expect(tuesday(during.sessions)).toMatchObject({ label: "Club run (easy)", exercises: [{ load_note: null }] });
+      expect((await db.doc("groups/gf/members/b").get()).data()?.sessionLoads).toContainEqual(
+        { day: "Tuesday", exercises: [{ name: "Club run", load_note: hardNote }] });
+
+      vi.setSystemTime(new Date("2026-09-21T00:00:00Z"));
+      const after = await runGenerateProgram("b");
+
+      expect(tuesday(after.sessions)).toMatchObject({ label: "Club run", exercises: [{ load_note: hardNote }] });
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
+    }
+  });
 });

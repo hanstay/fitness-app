@@ -48,4 +48,18 @@ describe("applySessionLoads", () => {
     const out = applySessionLoads(sessions, [{ day: "Tuesday", exercises: [{ name: "Running", load_note: "easy" }] }]);
     expect(out[0]).toMatchObject({ day: "Tue", exercises: [{ load_note: "easy" }] });
   });
+
+  it("leaves the days it is told to skip alone, comparing days as weekdays", () => {
+    const sessions = [
+      { day: "Tue", label: "Club run (easy)", focus_note: null, exercises: [ex("Club run")] },
+      { day: "Friday", label: "Run", focus_note: null, exercises: [ex("Club run")] },
+    ];
+    const loads = [
+      { day: "Tuesday", exercises: [{ name: "Club run", load_note: "6x800m" }] },
+      { day: "Friday", exercises: [{ name: "Club run", load_note: "steady" }] },
+    ];
+    const out = applySessionLoads(sessions, loads, ["Tuesday"]);
+    expect(out[0].exercises[0].load_note).toBeNull();
+    expect(out[1].exercises[0].load_note).toBe("steady");
+  });
 });
