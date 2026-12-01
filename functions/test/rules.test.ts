@@ -127,7 +127,7 @@ describe("users/{uid} profile doc", () => {
 });
 
 describe("Functions-only collections reject client writes, even for the owner", () => {
-  it.each([
+  it.each<[string, Record<string, unknown>]>([
     ["state/summary", { currentTargets: null }],
     ["targetHistory/th1", { tdee: 2800 }],
     ["programs/p1", { status: "active" }],

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   structuralChanged, groupDetailsChanged, groupStructuralChange, decideRegen, blockPhaseIndex,
-  inferBlockStart, roadmapForAdvance, buildContinuationText, phaseIndexForDate,
+  inferBlockStart, roadmapForAdvance, buildContinuationText, phaseIndexForDate, passedEventToRecoverFrom,
 } from "../src/lib/programDecisions";
 
 const baseAthlete = {
@@ -59,7 +59,6 @@ describe("structuralChanged", () => {
   });
 });
 
-const DAY = 86400000;
 const at = (d: string) => new Date(`${d}T12:00:00Z`);
 const ms = (d: string) => at(d).getTime();
 
@@ -136,6 +135,39 @@ describe("decideRegen", () => {
   it("doesn't cut a dated phase short at 6 weeks", () => {
     const long = [{ phase: "Base", startDate: "2026-08-01", endDate: "2026-10-31" }, { phase: "Build", startDate: "2026-11-01", endDate: "2026-12-31" }];
     expect(decide({ roadmap: long, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-08-01") }, "2026-10-01").mode).toBe("incremental");
+  });
+
+  it("judges the phase by the athlete's own date, not UTC's", () => {
+    const state = { roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") };
+    const justAfterMidnightInSingapore = new Date("2026-11-15T16:26:00Z");
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: justAfterMidnightInSingapore }).mode)
+      .toBe("incremental");
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: justAfterMidnightInSingapore, timeZone: "Asia/Singapore" }))
+      .toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
+  });
+
+  it.each([
+    ["Asia/Singapore", "2026-09-28T15:59:59Z", "incremental"],
+    ["Asia/Singapore", "2026-09-28T16:00:00Z", "advance"],
+    ["America/Los_Angeles", "2026-09-29T06:59:59Z", "incremental"],
+    ["America/Los_Angeles", "2026-09-29T07:00:00Z", "advance"],
+    ["Pacific/Kiritimati", "2026-09-28T09:59:59Z", "incremental"],
+    ["Pacific/Kiritimati", "2026-09-28T10:00:00Z", "advance"],
+    ["Etc/GMT+12", "2026-09-29T11:59:59Z", "incremental"],
+    ["Etc/GMT+12", "2026-09-29T12:00:00Z", "advance"],
+  ])("ends Base at local midnight after its endDate in %s (%s is %s)", (timeZone, instant, mode) => {
+    const state = { roadmap: dated, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-09-01") };
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: new Date(instant), timeZone }).mode)
+      .toBe(mode);
+  });
+
+  it.each([
+    ["2026-09-28T23:59:59Z", "incremental"],
+    ["2026-09-29T00:00:00Z", "advance"],
+  ])("ends Base at UTC midnight without a zone (%s is %s)", (instant, mode) => {
+    const state = { roadmap: dated, currentPhaseIndex: 0, blockStartedAtMs: ms("2026-09-01") };
+    expect(decideRegen({ hasActiveProgram: true, structuralChange: false, state, force: false, weekReadable: true, now: new Date(instant) }).mode)
+      .toBe(mode);
   });
 
   it("designs the next plan once every phase is complete", () => {
@@ -311,5 +343,114 @@ describe("groupStructuralChange", () => {
     expect(groupStructuralChange({
       memberAthletes: { a: baseAthlete, b: partnerAthlete }, group: { ...group, daysPerWeek: 5 }, activeProgram: snapshot,
     })).toBe(true);
+  });
+});
+
+describe("recovering after a passed event", () => {
+  const raceDay = { name: "Hyrox Singapore", date: "2026-11-15" };
+
+  it("finds the passed event the roadmap has no phase after, even once its phase has ended", () => {
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-15")).toBeNull();
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-16")).toEqual(raceDay);
+    expect(passedEventToRecoverFrom(dated, [raceDay], "2026-11-20")).toEqual(raceDay);
+    expect(passedEventToRecoverFrom(dated, [{ name: "Old race", date: "2026-08-01" }], "2026-11-20")).toBeNull();
+    expect(passedEventToRecoverFrom(undated, [raceDay], "2026-11-20")).toBeNull();
+  });
+
+  it("doesn't recover from a tune-up while the event the roadmap builds to is still ahead", () => {
+    const marathonBuild = [{ phase: "Marathon build", startDate: "2026-10-01", endDate: "2026-12-13" }];
+    const events = [{ name: "Half marathon", date: "2026-11-15" }, { name: "Marathon", date: "2026-12-13" }];
+    expect(passedEventToRecoverFrom(marathonBuild, events, "2026-11-17")).toBeNull();
+    expect(passedEventToRecoverFrom(marathonBuild, events, "2026-12-14")).toEqual(events[1]);
+  });
+
+  it("recovers from the target when the next event after the roadmap is further from its end than the target", () => {
+    const peak = [{ phase: "Peak", startDate: "2026-11-01", endDate: "2026-11-29" }];
+    const marathon = { name: "Marathon", date: "2026-11-22" };
+    expect(passedEventToRecoverFrom(peak, [marathon, { name: "Half marathon", date: "2026-12-12" }], "2026-11-24")).toEqual(marathon);
+  });
+
+  it("doesn't recover from a tune-up when the target falls shortly after the roadmap's end", () => {
+    const taper = [{ phase: "Taper", startDate: "2026-11-11", endDate: "2026-12-18" }];
+    const tuneUp = { name: "10k", date: "2026-12-01" };
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Marathon", date: "2026-12-20" }], "2026-12-03")).toBeNull();
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Marathon", endDate: "2026-12-20" }], "2026-12-03")).toBeNull();
+    expect(passedEventToRecoverFrom(taper, [tuneUp, { name: "Next season", date: "2027-03-01" }], "2026-12-03")).toEqual(tuneUp);
+  });
+
+  it("recovers from a multi-day event only once its last day has passed", () => {
+    const stageRace = { name: "Stage race", date: "2026-11-14", endDate: "2026-11-16" };
+    expect(passedEventToRecoverFrom(dated, [stageRace], "2026-11-16")).toBeNull();
+    expect(passedEventToRecoverFrom(dated, [stageRace], "2026-11-17")).toEqual(stageRace);
+  });
+
+  const decide = (now: string, extra: Partial<Parameters<typeof decideRegen>[0]> = {}) => decideRegen({
+    hasActiveProgram: true, structuralChange: false, force: false, weekReadable: true, now: at(now),
+    state: { roadmap: dated, currentPhaseIndex: 2, blockStartedAtMs: ms("2026-10-27") }, ...extra,
+  });
+
+  it("recovers instead of redesigning toward the passed event, even after a structural change", () => {
+    const recovery = { lastEventDay: "2026-11-15", days: 7 };
+    expect(decide("2026-11-18", { recovery })).toMatchObject({ mode: "recover", targetPhaseIndex: 3 });
+    expect(decide("2026-11-18", { recovery, structuralChange: true }).mode).toBe("recover");
+    expect(decide("2026-11-18").mode).toBe("full");
+  });
+
+  it("skips a recovery that would already be over, or that has no room before a next event", () => {
+    expect(decide("2026-11-25", { recovery: { lastEventDay: "2026-11-15", days: 7 } }).mode).toBe("full");
+    expect(decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 0 } }).mode).toBe("full");
+  });
+
+  it.each([
+    ["still recovers on the last day of a 7-day recovery", "2026-11-22", "recover"],
+    ["redesigns the day after a 7-day recovery ends", "2026-11-23", "full"],
+  ])("%s", (_, now, mode) => {
+    expect(decide(now, { recovery: { lastEventDay: "2026-11-15", days: 7 } }).mode).toBe(mode);
+  });
+
+  it("moves on instead of recovering when the athlete asks for the next phase", () => {
+    const d = decide("2026-11-18", { recovery: { lastEventDay: "2026-11-15", days: 7 }, force: true });
+    expect(d).toMatchObject({ mode: "full", reason: "every phase of the plan is complete" });
+  });
+
+  it.each([
+    ["counts", "on the last phase's start date", "2026-10-27", true],
+    ["doesn't count", "the day before the last phase starts", "2026-10-26", false],
+  ])("%s an event %s as the roadmap's event", (_, __, date, counts) => {
+    const event = { name: "Tune-up", date };
+    expect(passedEventToRecoverFrom(dated, [event], "2026-11-20")).toEqual(counts ? event : null);
+  });
+
+  it("recovers from the latest passed event inside the last phase", () => {
+    const tuneUp = { name: "Tune-up", date: "2026-11-01" };
+    expect(passedEventToRecoverFrom(dated, [raceDay, tuneUp], "2026-11-20")).toEqual(raceDay);
+  });
+
+  it("asks for a general-fitness block once every phase is done and no event is coming up", () => {
+    const text = buildContinuationText({ mode: "full", roadmap: dated, targetIndex: 3, reason: "r", hasUpcomingEvent: false });
+    expect(text).toContain("4-week general-fitness block");
+  });
+});
+
+describe("structuralChanged for an event's end date and finish time", () => {
+  const today = "2026-11-30";
+  const withEvents = (events: AthleteSnapshotEvents) => ({ ...baseAthlete, events });
+  type AthleteSnapshotEvents = Array<{ name: string; date?: string | null; endDate?: string | null; finishTimeMinutes?: number | null }>;
+
+  it("counts a changed end date or finish time on an upcoming event", () => {
+    const race = { name: "Stage race", date: "2026-12-10", endDate: "2026-12-12" };
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-12-13" }]), withEvents([race]), today)).toBe(true);
+    expect(structuralChanged(withEvents([{ ...race, finishTimeMinutes: 300 }]), withEvents([race]), today)).toBe(true);
+  });
+
+  it("ignores a finish time or end date added to a past event", () => {
+    const race = { name: "Hyrox", date: "2026-11-22" };
+    expect(structuralChanged(withEvents([{ ...race, finishTimeMinutes: 85 }]), withEvents([race]), today)).toBe(false);
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-11-23" }]), withEvents([race]), today)).toBe(false);
+  });
+
+  it("counts an end date that makes a past event upcoming again", () => {
+    const race = { name: "Stage race", date: "2026-11-28" };
+    expect(structuralChanged(withEvents([{ ...race, endDate: "2026-12-01" }]), withEvents([race]), today)).toBe(true);
   });
 });

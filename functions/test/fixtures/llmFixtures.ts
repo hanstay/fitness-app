@@ -83,7 +83,7 @@ export const FIXTURES: Record<string, unknown> = {
     goalSummary: "Prepare both athletes for Hyrox Doubles with shared strength and conditioning sessions.",
     split: "Hybrid",
     daysPerWeek: 6,
-    events: [{ name: "Hyrox Men's Doubles", date: "2026-11-29", weeksOut: "~1 week", goal: "Complete doubles race with strong transitions." }],
+    events: [{ name: "City Doubles Race", date: "2026-11-29", weeksOut: "~1 week", goal: "Complete doubles race with strong transitions." }],
     roadmap: [
       { phase: "Base", dates: "Weeks 1-8", startDate: "2026-08-11", endDate: "2026-10-05", focus: "Build strength + Hyrox conditioning", lifting: "Full-body, moderate volume", running: "2 zone-2 runs/week", nutrition: "Maintenance" },
     ],

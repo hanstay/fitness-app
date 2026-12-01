@@ -172,7 +172,6 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("generation latency (manual, rea
         await c.run();
         const durationMs = Date.now() - startedAt;
 
-        // eslint-disable-next-line no-console
         console.log(
           `[latency] ${c.name}: ${(durationMs / 1000).toFixed(1)}s` +
             ` (${((durationMs / FUNCTION_TIMEOUT_MS) * 100).toFixed(0)}% of 300s timeout,` +

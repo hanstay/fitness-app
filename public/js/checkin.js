@@ -14,6 +14,7 @@ import { isStale } from "./plan-updates.js";
 import { initCheckinNotes, followUpsToSend, clearFollowUpPicks } from "./checkin-notes.js";
 import { initCheckinQuestions, refreshCheckinQuestions } from "./checkin-questions.js";
 import { loadCurrentProgram } from "./current-program.js";
+import { localToday } from "./events-editor.js";
 import { planUpdateReadiness } from "./plan-update-readiness.js";
 
 const session = await requireOnboarded();
@@ -220,7 +221,8 @@ regenBtn.addEventListener("click", async () => {
     const force = forceRegenCheck.checked;
     // Follow-up answers are only picked on the page until now.
     const followUps = followUpsToSend();
-    const result = await httpsCallable(functions, "queueProgramGeneration")({ force, followUps });
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const result = await httpsCallable(functions, "queueProgramGeneration")({ force, followUps, timeZone });
     followingId = result.data.programId;
     clearFollowUpPicks(followUps);
   } catch (err) {
@@ -249,7 +251,7 @@ function renderGenerationStatus() {
     ? planUpdateReadiness({
       summary: s,
       plan: plan.current,
-      profileChanged: plan.current != null && structuralChanged(plan.athlete ?? {}, plan.current.profileSnapshot),
+      profileChanged: plan.current != null && structuralChanged(plan.athlete ?? {}, plan.current.profileSnapshot, localToday()),
       hevyImporting,
       icuSyncing,
       startNextPhase: forceRegenCheck.checked,
