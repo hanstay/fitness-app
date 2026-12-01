@@ -554,8 +554,9 @@ function storedEvent(event: GroupEventInput) {
 }
 
 function withNewEvent(events: DatedEvent[], added: DatedEvent | null, today: string): DatedEvent[] {
-  if (!added || events.some((e) => eventKey(e) === eventKey(added))) return events;
+  if (!added) return events;
   if ((lastDayOf(added) as string) < today) throw new HttpsError("invalid-argument", "Pick a date that's still ahead.");
+  if (events.some((e) => eventKey(e) === eventKey(added))) return events;
   return [...events, added];
 }
 
