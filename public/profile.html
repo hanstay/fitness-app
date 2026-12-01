@@ -162,6 +162,7 @@
   import { renderEventsEditor, collectEvents } from "./js/events-editor.js";
   import { renderCommitmentsEditor, collectCommitments } from "./js/commitments-editor.js";
   import { bindMessages } from "./js/ui-messages.js";
+  import { loadAfterRace, showPastResults } from "./js/after-race.js";
 
   const session = await requireOnboarded();
   if (!session) throw new Error("redirecting");
@@ -185,6 +186,9 @@
   setList("equipment", a.equipment);
   setVal("goal", a.goal); setVal("injuries_constraints", a.injuries_constraints);
   renderEventsEditor(document.getElementById("eventsEditor"), a.events || []);
+  loadAfterRace()
+    .then((view) => showPastResults(document.getElementById("eventsEditor"), view.pastDebriefs))
+    .catch((err) => console.error("[profile] couldn't load past results", err));
   renderCommitmentsEditor(document.getElementById("commitmentsEditor"), a.fixed_sessions || []);
   setVal("sleep_hours", a.recovery?.sleep_hours); setVal("sleep_quality", a.recovery?.sleep_quality);
   setVal("stress_1_10", a.recovery?.stress_1_10);

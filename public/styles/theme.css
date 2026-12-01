@@ -349,3 +349,8 @@ body[data-auth="ready"] #authVeil{display:none}
 }
 .wrap{padding-left:calc(16px + env(safe-area-inset-left,0px));padding-right:calc(16px + env(safe-area-inset-right,0px))}
 footer{padding-bottom:calc(50px + env(safe-area-inset-bottom,0px))}
+
+/* After a target event: the "done" / "How did it go?" banner on Today,
+   Program and Check-in (js/after-race.js). */
+section.race-banner{border-color:var(--accent); background:var(--accent-soft)}
+section.race-banner .btn-row{margin-top:12px; flex-wrap:wrap}

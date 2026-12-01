@@ -116,6 +116,7 @@
   import { db, functions } from "./js/firebase-init.js";
   import { requireOnboarded } from "./js/auth-guard.js";
   import { renderEventsEditor, collectEvents, splitEvents } from "./js/events-editor.js";
+  import { loadAfterRace, showPastResults } from "./js/after-race.js";
   import { renderCommitmentsEditor, collectCommitments } from "./js/commitments-editor.js";
 
   const session = await requireOnboarded();
@@ -227,7 +228,11 @@
     document.getElementById("editGroupName").value = currentGroup?.name || "";
     document.getElementById("editGroupGoal").value = currentGroup?.goal || "";
     document.getElementById("editGroupDaysPerWeek").value = currentGroup?.daysPerWeek || "";
-    renderEventsEditor(document.getElementById("editGroupEventsEditor"), currentGroup?.events || []);
+    const eventsEditor = document.getElementById("editGroupEventsEditor");
+    renderEventsEditor(eventsEditor, currentGroup?.events || []);
+    loadAfterRace()
+      .then((view) => showPastResults(eventsEditor, view.pastDebriefs))
+      .catch((err) => console.error("[groups] couldn't load past results", err));
     renderCommitmentsEditor(document.getElementById("editGroupCommitmentsEditor"), currentGroup?.fixedSessions || []);
     document.getElementById("editDetailsCard").style.display = "block";
   });
