@@ -169,7 +169,7 @@ export function afterRaceCards(view) {
   };
 }
 
-const WRITE_DAYS = 60;
+export const WRITE_DAYS = 60;
 const READ_CAP_DAYS = 21;
 const READ_FALLBACK_DAYS = 7;
 

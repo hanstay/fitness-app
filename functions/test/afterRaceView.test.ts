@@ -1,11 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   shortDate, eventDates, formatFinishTime, parseFinishTime, debriefFields, debriefAnswers,
-  afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, debriefWriteFailure, pastResultFor, pastEventLine,
+  afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, debriefWriteFailure, pastResultFor, pastEventLine, WRITE_DAYS,
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
 // @ts-expect-error: a browser module with no types
 import * as afterRaceViewModule from "../../public/js/after-race-view.js";
+import { AFTER_RACE_WINDOW_DAYS } from "../src/lib/afterRace";
 
 const RACE = { key: "2026-11-29_abcdef1234", name: "City Doubles Race", date: "2026-11-29", endDate: null };
 
@@ -482,6 +483,10 @@ describe("debriefCard", () => {
 
     it("keeps offering to write after recovery ends when sections are missing", () => {
       expect(debriefCard(view({ today: "2026-12-10", debrief: answered(), recoveryEnd: "2026-12-03" }))?.kind).toBe("write");
+    });
+
+    it("offers to write for as long as the server still finds the event", () => {
+      expect(WRITE_DAYS).toBe(AFTER_RACE_WINDOW_DAYS);
     });
 
     it("does not offer to write more than 60 days after the event", () => {
