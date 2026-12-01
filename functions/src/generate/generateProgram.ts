@@ -484,15 +484,15 @@ export async function runGenerateProgram(
       // Moving to the next phase keeps the athlete's periodization: the
       // roadmap is carried over (only re-dated if they moved on early), not
       // whatever the model wrote for it.
-      const from = activeProgram.roadmap[decision.fromPhaseIndex!];
-      const to = activeProgram.roadmap[decision.targetPhaseIndex!];
-      candidate.roadmap = roadmapForAdvance(normalizeRoadmap(activeProgram.roadmap), decision.targetPhaseIndex!, today);
+      const from = activeProgram!.roadmap[decision.fromPhaseIndex!];
+      const to = activeProgram!.roadmap[decision.targetPhaseIndex!];
+      candidate.roadmap = roadmapForAdvance(normalizeRoadmap(activeProgram!.roadmap), decision.targetPhaseIndex!, today);
       changeSummary = [
         `Moved to the next phase of your plan: ${from?.phase ?? "previous phase"} → ${to?.phase ?? "next phase"}.`,
         ...(overview.currentState?.highlights ?? []),
       ];
     } else if (decision.mode === "rebuild") {
-      candidate.roadmap = normalizeRoadmap(activeProgram.roadmap);
+      candidate.roadmap = normalizeRoadmap(activeProgram!.roadmap);
       changeSummary = [REBUILD_CHANGE_NOTE, ...(overview.currentState?.highlights ?? [])];
     }
     const parsed = programSchema.safeParse(candidate);
@@ -522,16 +522,16 @@ export async function runGenerateProgram(
     changeSummary = update.changeSummary;
     feedbackResponses = update.feedbackResponses;
     const candidate = {
-      title: activeProgram.title,
-      goalSummary: activeProgram.goalSummary,
-      split: activeProgram.split,
-      daysPerWeek: activeProgram.daysPerWeek,
-      events: activeProgram.events,
-      roadmap: normalizeRoadmap(activeProgram.roadmap),
-      progressionRules: activeProgram.progressionRules,
-      deloadGuidance: activeProgram.deloadGuidance,
-      warmupNotes: activeProgram.warmupNotes,
-      sportNotes: activeProgram.sportNotes,
+      title: activeProgram!.title,
+      goalSummary: activeProgram!.goalSummary,
+      split: activeProgram!.split,
+      daysPerWeek: activeProgram!.daysPerWeek,
+      events: activeProgram!.events,
+      roadmap: normalizeRoadmap(activeProgram!.roadmap),
+      progressionRules: activeProgram!.progressionRules,
+      deloadGuidance: activeProgram!.deloadGuidance,
+      warmupNotes: activeProgram!.warmupNotes,
+      sportNotes: activeProgram!.sportNotes,
       currentState: update.currentState,
       weeklyStructure: update.weeklyStructure,
       sessions: mergeUpdatedWeek(settledSwaps.sessions, update),

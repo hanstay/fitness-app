@@ -241,9 +241,8 @@ export function roadmapForAdvance<T extends RoadmapPhaseForDecision>(
   const prev = next[targetIndex - 1];
   if (prev) {
     const yesterday = isoDate(new Date(`${today}T00:00:00Z`).getTime() - DAY_MS);
-    const prevStart = prev.startDate as string;
-    prev.endDate = yesterday < prevStart ? prevStart : yesterday;
-    prev.dates = dateLabel(prevStart, prev.endDate);
+    prev.endDate = yesterday < (prev.startDate as string) ? (prev.startDate as string) : yesterday;
+    prev.dates = dateLabel(prev.startDate as string, prev.endDate);
   }
   return next;
 }

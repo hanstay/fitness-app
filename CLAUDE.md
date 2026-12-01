@@ -25,25 +25,26 @@ Claude does not deploy production. Hand Hans this command:
 
 `npx firebase-tools deploy --project fitness-app-47a06 --only hosting,functions:default --non-interactive`
 
-Add `functions:auth` (deploy it first) only when `functions-auth/` changed, and `firestore:rules` only when rules changed. When functions and hosting both change, deploy functions before hosting.
+Add `functions:auth` (deploy it first) only when `functions-auth/` changed, and `firestore:rules` only when rules changed. Storage rules and Firestore indexes are deployed only when `storage.rules` / `firestore.indexes.json` change (`--only storage`, `--only firestore:indexes`). When functions and hosting both change, deploy functions before hosting.
 
 ## Standing rules
+- Code quality comes first.
 - Branch names are short kebab-case: `claude/<what-changes>`.
 - Every PR merges cleanly with main.
 - No code comments unless essential; code should read on its own.
 - App copy never accuses or blames the user.
-- Designs are source-agnostic: no logic keyed to Hevy or intervals.icu by name.
+- Features work the same whatever the data source; source-specific code stays in its importer.
 - Never discard or replace user-logged data.
 - Coach prompts diagnose the cause; user-facing text stays short and plain.
 - Dates use the user's IANA time zone, never UTC "today".
-- Changing `public/` assets: bump `CACHE` in `public/sw.js` and list new files in `ASSETS`.
+- When `public/` assets change, bump `CACHE` in `public/sw.js` and add new files that pages in `ASSETS` need offline.
 
 ## Dev loop
-- One agent per step, each followed by a review: Code, then Review; Test, then Review; Fix, then Review.
-- Write the edge-case list first and turn it into failing tests. A new test must fail when the fix is reverted.
-- At most 2 review rounds, then escalate to Hans.
+- Order: edge-case list first; then Tests (failing), then Review; then Code, then Review; then Fix, then Review. Tests and the edge-case list come before code. A new test must fail when the fix is reverted.
+- One agent per step, each followed by a review.
+- At most 2 review rounds per step. A Sonnet step that fails review twice is redone on Opus; an Opus step that fails review twice goes to Hans with the open findings.
 - Small, unstacked PRs.
 - Every factual claim in a reply cites what was checked, or is labelled a guess.
-- Models per step: planning, logic code changes and every review use Opus. Test writing, mechanical review fixes and small single-area changes (copy, styling, tooling) use Sonnet. Read-only lookups (repo search, logs, gh queries, running tests and reporting) use Haiku, which never edits code. A Sonnet step that fails review twice is redone on Opus instead of a third round.
+- Models per step: planning, logic code changes and every review use Opus. Test writing, mechanical review fixes and small single-area changes (copy, styling, tooling) use Sonnet. Read-only lookups (repo search, logs, gh queries, running tests and reporting) use Haiku, which never edits code.
 
 Reviewers run `docs/review-checklist.md` on every PR.

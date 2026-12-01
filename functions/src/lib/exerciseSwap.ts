@@ -211,7 +211,7 @@ export function applySwap(
   const record: SwapRecord = {
     ...meta,
     noteId: meta.noteId ?? earlier?.noteId ?? null,
-    day: (normalizeDay(session.day) ?? session.day),
+    day: (normalizeDay(session.day) ?? session.day) as SwapRecord["day"],
     ...at,
     from: earlier?.from ?? session.exercises[at.exerciseIndex],
     to,
