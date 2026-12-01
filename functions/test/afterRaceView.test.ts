@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   shortDate, eventDates, formatFinishTime, parseFinishTime, debriefFields, debriefAnswers,
-  afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, pastResultFor, pastEventLine,
+  afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, debriefWriteFailure, pastResultFor, pastEventLine,
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
 
@@ -387,5 +387,23 @@ describe("past events", () => {
   it("writes a past event as name, date and finish time", () => {
     expect(pastEventLine(debriefs[0])).toBe("City Doubles Race · 29 Nov · 1:45");
     expect(pastEventLine(debriefs[1])).toBe("City 10K · 1 Jun");
+  });
+});
+
+describe("debriefWriteFailure", () => {
+  it("offers an immediate retry after the first failure", () => {
+    expect(debriefWriteFailure(1)).toEqual({
+      message: "Your answers are saved. The debrief couldn't be written just now.",
+      canRetry: true,
+    });
+  });
+
+  it("stops offering a retry after the second consecutive failure, with a calm message", () => {
+    for (const failures of [2, 3, 10]) {
+      expect(debriefWriteFailure(failures)).toEqual({
+        message: "The debrief couldn't be written. Your answers are saved; try again later.",
+        canRetry: false,
+      });
+    }
   });
 });

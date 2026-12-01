@@ -84,24 +84,62 @@ describe("raceDebriefOutputSchema", () => {
     expect(raceDebriefOutputSchema.safeParse({ ...valid, leadUp: null }).success).toBe(true);
   });
 
-  it("rejects extra fields at both levels", () => {
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, advice: "rest" }).success).toBe(false);
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { ...valid.limiter, extra: 1 } }).success).toBe(false);
-  });
-
-  it("rejects strings over 400 characters", () => {
-    const long = "x".repeat(401);
-    for (const key of ["result", "wentWell", "limitedYou", "leadUp"] as const) {
-      expect(raceDebriefOutputSchema.safeParse({ ...valid, [key]: long }).success).toBe(false);
-    }
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { ...valid.limiter, evidence: long } }).success).toBe(false);
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, result: "x".repeat(400) }).success).toBe(true);
-  });
-
   it("rejects a missing section and an unknown limiter cause", () => {
     const { wentWell: _omitted, ...missing } = valid;
     expect(raceDebriefOutputSchema.safeParse(missing).success).toBe(false);
     expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { cause: "mindset", evidence: "x" } }).success).toBe(false);
+  });
+
+  it("keeps a 550-character section and 600-character evidence whole", () => {
+    const section = `${"A steady run. ".repeat(40)}`.trim().slice(0, 550);
+    const evidence = "Heavy legs after the 41 km week. ".repeat(18).trim().slice(0, 600);
+    const parsed = raceDebriefOutputSchema.parse({ ...valid, result: section, limiter: { cause: "fatigue", evidence } });
+    expect(parsed.result).toBe(section);
+    expect(parsed.limiter.evidence).toBe(evidence);
+  });
+
+  it("clips a section over 800 characters at the last full sentence within the cap", () => {
+    const sentence = `${"word ".repeat(30).trim()}.`;
+    const long = Array.from({ length: 8 }, () => sentence).join(" ");
+    expect(long.length).toBeGreaterThan(800);
+    const clipped = raceDebriefOutputSchema.parse({ ...valid, wentWell: long }).wentWell;
+    expect(clipped.length).toBeLessThanOrEqual(800);
+    expect(clipped.endsWith(".")).toBe(true);
+    expect(long.startsWith(clipped)).toBe(true);
+    expect(clipped.split(". ").length).toBeGreaterThan(1);
+  });
+
+  it("clips a section with no sentence end inside the cap at a word, with an ellipsis", () => {
+    const clipped = raceDebriefOutputSchema.parse({ ...valid, limitedYou: "tired ".repeat(200) }).limitedYou;
+    expect(clipped.length).toBeLessThanOrEqual(800);
+    expect(clipped.endsWith("tired…")).toBe(true);
+  });
+
+  it("clips evidence over 1500 characters at a word boundary without an ellipsis", () => {
+    const evidence = "pace ".repeat(400);
+    const clipped = raceDebriefOutputSchema.parse({ ...valid, limiter: { cause: "pacing", evidence } }).limiter.evidence;
+    expect(clipped.length).toBeLessThanOrEqual(1500);
+    expect(clipped.length).toBeGreaterThan(1400);
+    expect(clipped.endsWith("pace")).toBe(true);
+  });
+
+  it("drops unknown keys at both levels instead of failing", () => {
+    const parsed = raceDebriefOutputSchema.parse({ ...valid, advice: "rest", limiter: { ...valid.limiter, extra: 1 } });
+    expect(parsed).toEqual(valid);
+  });
+
+  it("still fails on an empty or blank section", () => {
+    for (const key of ["result", "wentWell", "limitedYou", "leadUp"] as const) {
+      expect(raceDebriefOutputSchema.safeParse({ ...valid, [key]: "" }).success).toBe(false);
+      expect(raceDebriefOutputSchema.safeParse({ ...valid, [key]: "   " }).success).toBe(false);
+    }
+    expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { ...valid.limiter, evidence: "" } }).success).toBe(false);
+  });
+
+  it("tells the model lengths in words, not characters", () => {
+    const { system } = build();
+    expect(system).toMatch(/under 40 words/);
+    expect(system).toMatch(/under 120 words/);
   });
 
   it("has a tool JSON schema that forbids extra properties and lists every section", () => {

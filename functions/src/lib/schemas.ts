@@ -535,31 +535,51 @@ export const nextGoalInputSchema = z.discriminatedUnion("choice", [
 ]);
 export type NextGoalInput = z.infer<typeof nextGoalInputSchema>;
 
-const DEBRIEF_TEXT_MAX = 400;
-const debriefText = z.string().min(1).max(DEBRIEF_TEXT_MAX);
+const DEBRIEF_SECTION_MAX = 800;
+const DEBRIEF_EVIDENCE_MAX = 1500;
 export const RACE_LIMITERS = ["fitness", "fatigue", "pacing", "strength", "technique", "injury", "unclear"] as const;
 
+const wordCut = (text: string, max: number) => text.slice(0, max).replace(/\s+\S*$/, "").trimEnd();
+
+function clipEvidence(text: string): string {
+  if (text.length <= DEBRIEF_EVIDENCE_MAX) return text;
+  const head = text.slice(0, DEBRIEF_EVIDENCE_MAX);
+  const lastSentence = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  return lastSentence > DEBRIEF_EVIDENCE_MAX / 2 ? head.slice(0, lastSentence + 1) : wordCut(text, DEBRIEF_EVIDENCE_MAX);
+}
+
+function clipSection(text: string): string {
+  if (text.length <= DEBRIEF_SECTION_MAX) return text;
+  const head = text.slice(0, DEBRIEF_SECTION_MAX + 1);
+  const ends = [...head.matchAll(/[.!?](?=\s|$)/g)].map((m) => m.index! + 1).filter((end) => end <= DEBRIEF_SECTION_MAX);
+  const lastEnd = ends[ends.length - 1];
+  return lastEnd ? head.slice(0, lastEnd) : `${wordCut(text, DEBRIEF_SECTION_MAX - 1)}…`;
+}
+
+const debriefSection = z.string().trim().min(1).transform(clipSection);
+const debriefEvidence = z.string().trim().min(1).transform(clipEvidence);
+
 export const raceDebriefOutputSchema = z.object({
-  result: debriefText,
-  wentWell: debriefText,
-  limitedYou: debriefText,
-  leadUp: debriefText.nullable(),
-  limiter: z.object({ cause: z.enum(RACE_LIMITERS), evidence: debriefText }).strict(),
-}).strict();
+  result: debriefSection,
+  wentWell: debriefSection,
+  limitedYou: debriefSection,
+  leadUp: debriefSection.nullable(),
+  limiter: z.object({ cause: z.enum(RACE_LIMITERS), evidence: debriefEvidence }),
+});
 export type RaceDebriefOutput = z.infer<typeof raceDebriefOutputSchema>;
 
-const debriefTextJson = { type: "string", maxLength: DEBRIEF_TEXT_MAX };
+const debriefSectionJson = { type: "string", minLength: 1 };
 
 export const raceDebriefOutputJsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    result: { ...debriefTextJson, description: "How the race went, leading with the athlete's own answers. 1-2 short, plain sentences." },
-    wentWell: { ...debriefTextJson, description: "What went well. 1-2 short, plain sentences." },
-    limitedYou: { ...debriefTextJson, description: "What held the athlete back, in plain words. 1-2 short sentences, no blame." },
+    result: { ...debriefSectionJson, description: "How the race went, leading with the athlete's own answers. 1-2 short, plain sentences, under 40 words." },
+    wentWell: { ...debriefSectionJson, description: "What went well. 1-2 short, plain sentences, under 40 words." },
+    limitedYou: { ...debriefSectionJson, description: "What held the athlete back, in plain words. 1-2 short sentences, under 40 words, no blame." },
     leadUp: {
-      type: ["string", "null"], maxLength: DEBRIEF_TEXT_MAX,
-      description: "How the weeks before the race set it up. 1-2 short sentences. null when there is under two weeks of lead-up data.",
+      type: ["string", "null"], minLength: 1,
+      description: "How the weeks before the race set it up. 1-2 short sentences, under 40 words. null when there is under two weeks of lead-up data.",
     },
     limiter: {
       type: "object",
@@ -567,7 +587,7 @@ export const raceDebriefOutputJsonSchema = {
       description: "For the coach only, never shown: the main cause of what limited the race, and the data behind it.",
       properties: {
         cause: { type: "string", enum: [...RACE_LIMITERS] },
-        evidence: debriefTextJson,
+        evidence: { ...debriefSectionJson, description: "The data behind the cause. Under 120 words." },
       },
       required: ["cause", "evidence"],
     },

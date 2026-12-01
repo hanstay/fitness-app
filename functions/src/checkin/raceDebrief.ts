@@ -7,6 +7,7 @@
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue, Firestore, DocumentData, DocumentSnapshot, Timestamp } from "firebase-admin/firestore";
 import { createHash } from "node:crypto";
+import * as logger from "firebase-functions/logger";
 import type { z } from "zod";
 import {
   AFTER_RACE_WINDOW_DAYS, AfterRaceEvent, adjustedRecoveryEnd, debriefNextLine, didNotRaceRecoveryEnd, eventKey, findAfterRaceEvent, groupAdjustment,
@@ -17,7 +18,7 @@ import {
   GroupEventInput, NextGoalInput, RaceDebriefAnswers, RaceDebriefOutput, afterRaceRequestSchema, nextGoalInputSchema,
   raceDebriefOutputJsonSchema, raceDebriefOutputSchema, raceDebriefRequestSchema, saveRaceDebriefInputSchema,
 } from "../lib/schemas";
-import { extractStructuredJson, MODEL } from "../lib/claude";
+import { extractStructuredJson, MODEL, StructuredOutputError } from "../lib/claude";
 import { DatedEvent, lastDayOf } from "../lib/eventReconciliation";
 import { RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { addDays, daysBetween } from "../lib/checkinFormat";
@@ -521,7 +522,14 @@ export const generateRaceDebrief = onCall({ secrets: ["ANTHROPIC_API_KEY"], time
       validator: raceDebriefOutputSchema,
       maxTokens: 1500,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof StructuredOutputError) {
+      logger.warn("Race debrief output failed validation", {
+        issues: error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code })),
+      });
+    } else {
+      logger.error("Race debrief call failed", { error: error instanceof Error ? error.name : "unknown" });
+    }
     throw new HttpsError("unavailable", DEBRIEF_UNAVAILABLE);
   }
   const sections = { ...sectionsOf(output), leadUp: data.leadUp ? output.leadUp : null };
