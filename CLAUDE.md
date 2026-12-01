@@ -40,11 +40,13 @@ Add `functions:auth` (deploy it first) only when `functions-auth/` changed, and 
 - When `public/` assets change, bump `CACHE` in `public/sw.js` and add new files that pages in `ASSETS` need offline.
 
 ## Dev loop
-- Order: edge-case list first; then Tests (failing), then Review; then Code, then Review; then Fix, then Review. Tests and the edge-case list come before code. A new test must fail when the fix is reverted.
+- Order: edge-case list first; then Tests (failing), then Review; then Code, then Review; then Fix, then Review. A new test must fail when the fix is reverted.
+- Bug fixes start from a reproduction: commit the failing test before the fix, so history shows it failing then passing.
+- If two fixes resting on the same assumption fail review, write that assumption down and test it before a third fix.
 - One agent per step, each followed by a review.
 - At most 2 review rounds per step. A Sonnet step that fails review twice is redone on Opus; an Opus step that fails review twice goes to Hans with the open findings.
 - Small, unstacked PRs.
-- Every factual claim in a reply cites what was checked, or is labelled a guess.
+- Label every factual claim in a reply or PR as measured, inferred or guess, and cite what was checked for measured ones.
 - Models per step: planning, logic code changes and every review use Opus. Test writing, mechanical review fixes and small single-area changes (copy, styling, tooling) use Sonnet. Read-only lookups (repo search, logs, gh queries, running tests and reporting) use Haiku, which never edits code.
 
 Reviewers run `docs/review-checklist.md` on every PR.
