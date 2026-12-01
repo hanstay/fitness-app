@@ -16,6 +16,7 @@ function fail(msg) {
 async function preflight() {
   const state = lib.readState();
   if (state && lib.ownsRoot(state)) fail(`a run started by this skill is still up (pid ${state.root.pid}). Run doctor.cjs, or cleanup.cjs first.`);
+  if (state && (state.tree || []).some(lib.sameProcess)) fail("a previous run left processes running. Run cleanup.cjs first.");
   if (state) {
     console.log("Found stale run state (its process is gone or the pid now belongs to something else); discarding it.");
     lib.removeRun();

@@ -114,7 +114,7 @@ node $S/cleanup.cjs
 
 Cleanup only touches processes it can prove it started.
 
-- **Ownership check.** The root pid counts as ours only if its OS start time matches the one in `state.json` and its command line contains `emulators:start`. Start time comes from `/proc/<pid>/stat` on Linux, `ps -o lstart=` on macOS and `Win32_Process.CreationDate` on Windows. If the pid now belongs to another process, cleanup says so, leaves it alone, and treats the state as stale. Launch discards stale state instead of refusing.
+- **Ownership check.** The root pid counts as ours only if its OS start time matches the one in `state.json` and its command line contains `emulators:start`. Start time comes from `/proc/<pid>/stat` on Linux, `ps -o lstart=` on macOS and `Win32_Process.CreationDate` on Windows. If the pid now belongs to another process, cleanup says so, leaves it alone, and treats the state as stale. Launch discards stale state, unless a process from that run's recorded tree is still alive; then it stops and asks you to run cleanup.cjs first.
 - **Linux and macOS.** Cleanup walks the live descendant tree of the owned root, plus any recorded tree entry whose start time still matches. That covers the Java emulator in its own process group, and orphans. It sends SIGINT to the root's group and to each of those pids. After 30s it sends SIGKILL to exactly the ones still alive.
 - **Windows.** It runs `taskkill /PID <root> /T /F`, but only if the root is owned.
 - It never kills by process name.
