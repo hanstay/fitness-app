@@ -3,6 +3,8 @@
 // dependency — see docs/plans/incremental-program-regeneration.md for the
 // design this implements.
 
+import { localDate } from "./timeZone";
+
 export interface AthleteProfileSnapshot {
   goal?: string | null;
   events?: Array<{ name: string; date?: string | null }> | null;
@@ -169,11 +171,12 @@ export function decideRegen(params: {
   /** Every day of the active program's week names a weekday (normalizeWeek in programMerge.ts). */
   weekReadable: boolean;
   now?: Date;
+  timeZone?: string;
 }): RegenDecision {
-  const { hasActiveProgram, structuralChange, state, force, weekReadable, now = new Date() } = params;
+  const { hasActiveProgram, structuralChange, state, force, weekReadable, now = new Date(), timeZone } = params;
   if (!hasActiveProgram) return { mode: "full", reason: "no plan yet", fromPhaseIndex: null, targetPhaseIndex: null };
 
-  const today = isoDate(now.getTime());
+  const today = localDate(now, timeZone);
   const roadmap = state.roadmap ?? [];
   const from = blockPhaseIndex(state, today);
   if (structuralChange) {

@@ -220,7 +220,8 @@ regenBtn.addEventListener("click", async () => {
     const force = forceRegenCheck.checked;
     // Follow-up answers are only picked on the page until now.
     const followUps = followUpsToSend();
-    const result = await httpsCallable(functions, "queueProgramGeneration")({ force, followUps });
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const result = await httpsCallable(functions, "queueProgramGeneration")({ force, followUps, timeZone });
     followingId = result.data.programId;
     clearFollowUpPicks(followUps);
   } catch (err) {

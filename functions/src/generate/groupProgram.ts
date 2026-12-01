@@ -6,6 +6,7 @@
 // triggering member (roughly analogous cost to an incremental regen).
 import { getFirestore, FieldValue, Timestamp, Firestore, DocumentData } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { extractStructuredJson, MODEL } from "../lib/claude";
 import {
   programSharedSchema, programSharedJsonSchema, ProgramSharedOutput,
@@ -28,6 +29,8 @@ import {
 } from "../lib/planFeedback";
 import { loadActiveNotes, settleNotesInTransaction } from "../feedback/notesForUpdate";
 import type { GenerateProgramOptions } from "./generateProgram";
+import { claimGroupGeneration, releaseGroupGeneration } from "./groupGenerationClaim";
+import { localDate, validTimeZone } from "../lib/timeZone";
 
 // The member layer, plus the answers to any feedback notes (asked for only
 // when there are notes; see withFeedbackResponses).
@@ -157,6 +160,7 @@ interface AthleteProfileSnapshotFull extends AthleteProfileSnapshot {
 
 interface GroupInfo {
   memberUids: string[];
+  leaderUid: string | null;
   name: string | null;
   goal: string;
   events: Array<{ name: string; date: string | null }>;
@@ -172,6 +176,7 @@ async function loadGroup(db: Firestore, groupId: string): Promise<GroupInfo> {
   if (memberUids.length === 0) throw new HttpsError("failed-precondition", "Group has no members.");
   return {
     memberUids,
+    leaderUid: data.leaderUid ?? null,
     name: data.name ?? null,
     goal: data.goal ?? "",
     events: data.events ?? [],
@@ -180,7 +185,13 @@ async function loadGroup(db: Firestore, groupId: string): Promise<GroupInfo> {
   };
 }
 
-function buildGroupContextText(group: GroupInfo): string {
+async function storedTimeZone(db: Firestore, uid: string | null): Promise<string | undefined> {
+  if (!uid) return undefined;
+  const summary = await db.doc(`users/${uid}/state/summary`).get();
+  return validTimeZone(summary.get("timeZone"));
+}
+
+function buildGroupContextText(group: GroupInfo, today: string): string {
   const eventLines = group.events.length
     ? group.events.map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n")
     : "  none stated — infer from members' own profiles if they agree, else keep the plan open-ended";
@@ -188,7 +199,7 @@ function buildGroupContextText(group: GroupInfo): string {
     ? group.fixedSessions.map((s) => `  - ${s.day}: ${s.activity}`).join("\n")
     : "  none";
   return [
-    `Today's date: ${new Date().toISOString().slice(0, 10)}`,
+    `Today's date: ${today}`,
     group.name ? `Group name: ${group.name}` : null,
     `Group's stated goal (from the group leader): ${group.goal}`,
     `Group's target event(s):`,
@@ -209,7 +220,8 @@ async function followedPrescription(
   groupId: string,
   uid: string,
   previousGroupProgram: DocumentData | null,
-  currentSharedProgram: ProgramSharedOutput
+  currentSharedProgram: ProgramSharedOutput,
+  timeZone: string | undefined
 ): Promise<PrescriptionProgram> {
   const base = previousGroupProgram ?? currentSharedProgram;
   const memberSnap = await db.doc(`groups/${groupId}/members/${uid}`).get().catch(() => null);
@@ -217,7 +229,7 @@ async function followedPrescription(
   const createdAtMs = previousGroupProgram?.createdAt?.toMillis?.();
   return {
     title: base.title,
-    createdAtDate: createdAtMs != null ? new Date(createdAtMs).toISOString().slice(0, 10) : null,
+    createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null,
     weeklyStructure: base.weeklyStructure,
     sessions: Array.isArray(sessionLoads) ? applySessionLoads(base.sessions, sessionLoads) : base.sessions,
   };
@@ -241,6 +253,9 @@ export async function runGenerateGroupProgram(
   const db = getFirestore();
   const group = await loadGroup(db, groupId);
   const memberUids = group.memberUids;
+  const leaderTimeZone = await storedTimeZone(db, group.leaderUid);
+  const groupTimeZone = leaderTimeZone ?? opts?.timeZone;
+  const memberTimeZone = opts?.timeZone ?? leaderTimeZone;
 
   const memberAthleteEntries = await Promise.all(
     memberUids.map(async (muid) => {
@@ -272,67 +287,74 @@ export async function runGenerateGroupProgram(
     state: { roadmap: activeGroupProgram?.roadmap, currentPhaseIndex: activeGroupProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
+    timeZone: groupTimeZone,
   });
-  const today = new Date().toISOString().slice(0, 10);
+  const groupToday = localDate(new Date(), groupTimeZone);
 
   let sharedProgram: ProgramSharedOutput;
   let groupProgramRef = activeGroupProgramDoc?.ref ?? null;
 
   if (decision.mode !== "incremental") {
-    const groupContextText = buildGroupContextText(group);
-    const memberVocabularies = Object.fromEntries(
-      await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid)] as const))
-    );
-    const groupProfileText = buildGroupProfileText(memberAthletes, memberVocabularies);
-    // Where the group is in its existing plan: for "advance", the fixed
-    // roadmap and the phase to program; for a redesign, where to continue from.
-    const continuationText = activeGroupProgram
-      ? buildContinuationText({
-          mode: decision.mode,
-          roadmap: activeGroupProgram.roadmap,
-          targetIndex: decision.targetPhaseIndex ?? 0,
-          reason: decision.reason,
-        })
-      : "";
-    const overview = await extractStructuredJson({
-      system: GROUP_SYSTEM_PROMPT,
-      userText: `${groupContextText}\n\nGroup members:\n\n${groupProfileText}${
-        continuationText ? `\n\n${continuationText}` : ""
-      }\n\nGenerate the shared program structure.`,
-      toolName: "record_group_program",
-      toolDescription: "Record the group's shared training program structure.",
-      inputSchema: programSharedJsonSchema,
-      validator: programSharedSchema,
-      maxTokens: 8000,
-    });
-    // Which events appear and their weeksOut are enforced in code, not left
-    // to the model — see eventReconciliation.ts for why.
-    sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events) };
-    if (decision.mode === "advance") {
-      // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
-      sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, today);
-    } else if (decision.mode === "rebuild") {
-      sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
-    }
+    const claimId = await claimGroupGeneration(groupId, activeGroupProgramDoc?.id ?? null);
+    try {
+      const groupContextText = buildGroupContextText(group, groupToday);
+      const memberVocabularies = Object.fromEntries(
+        await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
+      );
+      const groupProfileText = buildGroupProfileText(memberAthletes, memberVocabularies);
+      // Where the group is in its existing plan: for "advance", the fixed
+      // roadmap and the phase to program; for a redesign, where to continue from.
+      const continuationText = activeGroupProgram
+        ? buildContinuationText({
+            mode: decision.mode,
+            roadmap: activeGroupProgram.roadmap,
+            targetIndex: decision.targetPhaseIndex ?? 0,
+            reason: decision.reason,
+          })
+        : "";
+      const overview = await extractStructuredJson({
+        system: GROUP_SYSTEM_PROMPT,
+        userText: `${groupContextText}\n\nGroup members:\n\n${groupProfileText}${
+          continuationText ? `\n\n${continuationText}` : ""
+        }\n\nGenerate the shared program structure.`,
+        toolName: "record_group_program",
+        toolDescription: "Record the group's shared training program structure.",
+        inputSchema: programSharedJsonSchema,
+        validator: programSharedSchema,
+        maxTokens: 8000,
+      });
+      // Which events appear and their weeksOut are enforced in code, not left
+      // to the model — see eventReconciliation.ts for why.
+      sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events, new Date(`${groupToday}T00:00:00Z`)) };
+      if (decision.mode === "advance") {
+        // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
+        sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, groupToday);
+      } else if (decision.mode === "rebuild") {
+        sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
+      }
 
-    const batch = db.batch();
-    existingActiveSnap.forEach((d) => batch.update(d.ref, { status: "archived" }));
-    const newRef = db.collection(`groups/${groupId}/programs`).doc();
-    batch.set(newRef, {
-      createdAt: FieldValue.serverTimestamp(),
-      status: "active",
-      model: MODEL,
-      ...sharedProgram,
-      profileSnapshots: memberAthletes,
-      groupSnapshot: { goal: group.goal, daysPerWeek: group.daysPerWeek, events: group.events, fixedSessions: group.fixedSessions },
-      currentPhaseIndex: decision.mode === "full" ? 0 : decision.targetPhaseIndex,
-      // A rebuilt week stays in the same block.
-      blockStartedAt: decision.mode === "rebuild" && blockStartedAtMs != null
-        ? Timestamp.fromMillis(blockStartedAtMs)
-        : FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
-    groupProgramRef = newRef;
+      const batch = db.batch();
+      existingActiveSnap.forEach((d) => batch.update(d.ref, { status: "archived" }));
+      const newRef = db.collection(`groups/${groupId}/programs`).doc();
+      batch.set(newRef, {
+        createdAt: FieldValue.serverTimestamp(),
+        status: "active",
+        model: MODEL,
+        ...sharedProgram,
+        profileSnapshots: memberAthletes,
+        groupSnapshot: { goal: group.goal, daysPerWeek: group.daysPerWeek, events: group.events, fixedSessions: group.fixedSessions },
+        currentPhaseIndex: decision.mode === "full" ? 0 : decision.targetPhaseIndex,
+        // A rebuilt week stays in the same block.
+        blockStartedAt: decision.mode === "rebuild" && blockStartedAtMs != null
+          ? Timestamp.fromMillis(blockStartedAtMs)
+          : FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
+      groupProgramRef = newRef;
+    } finally {
+      await releaseGroupGeneration(groupId, claimId).catch((err) =>
+        logger.warn("releaseGroupGeneration failed", { groupId, err: err instanceof Error ? err.message : String(err) }));
+    }
   } else {
     // The stored week with its days as weekdays, so the skeleton below (and
     // so the member's loads) uses the names new plans are written with.
@@ -350,8 +372,10 @@ export async function runGenerateGroupProgram(
   // Data stored after this wasn't read, so it's still new to the check-in
   // even though the layer commits later (see public/js/plan-update-readiness.js).
   const inputsReadAt = Timestamp.now();
+  const memberToday = localDate(new Date(), memberTimeZone);
+  const prescription = await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram, memberTimeZone);
   const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
-    await gatherGroundingData(db, uid, await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram));
+    await gatherGroundingData(db, uid, prescription, memberToday, memberTimeZone);
 
   const liftLines = (athlete.current_lifts || [])
     .map((l) => `- ${l.exercise}: ${l.weight_kg ?? "?"}kg × ${l.reps ?? "?"}${l.date ? ` (${l.date})` : ""}`)
@@ -441,7 +465,7 @@ export async function runGenerateGroupProgram(
     // leave these loads on the old days. A queued run's member is refused a
     // move while it runs; a direct run isn't, so it checks here.
     const shared = await tx.get(groupProgramRef!);
-    if (shared.get("weekEditedAt")?.toMillis?.() !== sharedWeekEditedAtMs) {
+    if (shared.get("status") !== "active" || shared.get("weekEditedAt")?.toMillis?.() !== sharedWeekEditedAtMs) {
       throw new HttpsError("aborted", "Your group's plan changed while it was being updated. Please update it again.");
     }
     await settleNotesInTransaction(db, tx, uid, notes, settlements, groupProgramRef!.id);
