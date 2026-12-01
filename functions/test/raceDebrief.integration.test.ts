@@ -228,6 +228,138 @@ describe("getAfterRace", () => {
   });
 });
 
+describe("getAfterRace: the list of past debriefs", () => {
+  const LIST_LIMIT = 50;
+  const dateOf = (i: number) => addDays("2023-01-01", i * 7);
+  const debriefDoc = (i: number, over: Record<string, unknown> = {}) => ({
+    eventKey: `${dateOf(i)}_${String(i).padStart(10, "0")}`, eventName: `Race ${i}`, eventDate: dateOf(i), eventEndDate: null,
+    status: "answered", answers: answers({ finishTimeMinutes: 60 + i }), answerHistory: [answers()], source: "personal", groupId: null,
+    ...over,
+  });
+  const seedDebriefs = async (uid: string, count: number, over: (i: number) => Record<string, unknown> = () => ({})) => {
+    const batch = db.batch();
+    for (let i = 0; i < count; i++) {
+      const doc = debriefDoc(i, over(i));
+      batch.set(db.doc(`users/${uid}/raceDebriefs/${doc.eventKey}`), doc);
+    }
+    await batch.commit();
+  };
+  const listOf = async (uid: string, timeZone = SG) => (await call(getAfterRace, uid, { timeZone })) as { pastDebriefs: Array<Record<string, any>>; moreDebriefs: boolean };
+  const namesNewestFirst = (from: number, to: number) => Array.from({ length: from - to }, (_, k) => `Race ${from - 1 - k}`);
+
+  it("lists more than ten answered debriefs, newest event first (edge 1)", async () => {
+    await seedSolo("l1");
+    await seedDebriefs("l1", 12);
+    const { pastDebriefs, moreDebriefs } = await listOf("l1");
+    expect(pastDebriefs.map((d) => d.name)).toEqual(namesNewestFirst(12, 0));
+    expect(moreDebriefs).toBe(false);
+  });
+
+  it("lists the 50 most recent of 60 and says there are more (edge 2)", async () => {
+    await seedSolo("l2");
+    await seedDebriefs("l2", 60);
+    const { pastDebriefs, moreDebriefs } = await listOf("l2");
+    expect(pastDebriefs).toHaveLength(LIST_LIMIT);
+    expect(pastDebriefs.map((d) => d.name)).toEqual(namesNewestFirst(60, 10));
+    expect(moreDebriefs).toBe(true);
+  });
+
+  it("says there are more at 51 and not at exactly 50 (edge 3)", async () => {
+    await seedSolo("l3");
+    await seedDebriefs("l3", 50);
+    const exact = await listOf("l3");
+    expect(exact.pastDebriefs).toHaveLength(LIST_LIMIT);
+    expect(exact.moreDebriefs).toBe(false);
+    await db.doc(`users/l3/raceDebriefs/${debriefDoc(50).eventKey}`).set(debriefDoc(50));
+    const over = await listOf("l3");
+    expect(over.pastDebriefs).toHaveLength(LIST_LIMIT);
+    expect(over.pastDebriefs[0].name).toBe("Race 50");
+    expect(over.moreDebriefs).toBe(true);
+  });
+
+  it("has no more flag set when there are no debriefs", async () => {
+    await seedSolo("l4");
+    expect(await listOf("l4")).toMatchObject({ pastDebriefs: [], moreDebriefs: false });
+  });
+
+  it("returns each row with only the fields the list needs, and the end date (edge 9)", async () => {
+    await seedSolo("l5");
+    await seedDebriefs("l5", 2, (i) => i === 1 ? { eventEndDate: addDays(dateOf(1), 2) } : {});
+    const { pastDebriefs } = await listOf("l5");
+    expect(pastDebriefs).toEqual([
+      { eventKey: debriefDoc(1).eventKey, name: "Race 1", date: dateOf(1), endDate: addDays(dateOf(1), 2), status: "answered", finishTimeMinutes: 61 },
+      { eventKey: debriefDoc(0).eventKey, name: "Race 0", date: dateOf(0), endDate: null, status: "answered", finishTimeMinutes: 60 },
+    ]);
+  });
+
+  it("keeps the rows to the saved name and date when the race is gone from the plan (edge 4)", async () => {
+    await seedSolo("l6", { events: [] });
+    await seedDebriefs("l6", 1);
+    expect((await listOf("l6")).pastDebriefs).toEqual([expect.objectContaining({ name: "Race 0", date: dateOf(0) })]);
+  });
+
+  it("returns skipped and race-not-run rows with their status, and leaves out debriefs with no status (edges 5-7)", async () => {
+    await seedSolo("l7");
+    const status = ["answered", "skipped", "didNotRace", null];
+    await seedDebriefs("l7", 4, (i) => ({
+      status: status[i],
+      answers: status[i] === "didNotRace" ? answers({ outcome: "didNotRace", finishTimeMinutes: null }) : status[i] ? answers() : null,
+    }));
+    const { pastDebriefs } = await listOf("l7");
+    expect(pastDebriefs.map((d) => [d.name, d.status])).toEqual([["Race 2", "didNotRace"], ["Race 1", "skipped"], ["Race 0", "answered"]]);
+    expect(pastDebriefs[0].finishTimeMinutes).toBeNull();
+  });
+
+  it("counts debriefs with no status in the 50 read, so the rows come from the newest 50 saved (edge 2)", async () => {
+    await seedSolo("l8");
+    await seedDebriefs("l8", 55, (i) => i >= 40 && i < 50 ? { status: null, answers: null } : {});
+    const { pastDebriefs, moreDebriefs } = await listOf("l8");
+    expect(pastDebriefs).toHaveLength(LIST_LIMIT - 10);
+    expect(pastDebriefs[0].name).toBe("Race 54");
+    expect(pastDebriefs.at(-1)?.name).toBe("Race 5");
+    expect(moreDebriefs).toBe(true);
+  });
+
+  it("still finds the current event, and its own answers in full, with 60 older debriefs saved", async () => {
+    await seedSolo("l9");
+    await seedDebriefs("l9", 60);
+    expect(await call(getAfterRace, "l9", { timeZone: SG })).toMatchObject({ event: { key: KEY }, banner: { kind: "howDidItGo" }, debrief: null });
+    await save("l9", { heldBack: "Started too fast on the hills" });
+    const view = await call(getAfterRace, "l9", { timeZone: SG });
+    expect(view).toMatchObject({ event: { key: KEY }, banner: null, debrief: { status: "answered", answers: { heldBack: "Started too fast on the hills", finishTimeMinutes: 118 } } });
+    expect(view.pastDebriefs).toHaveLength(LIST_LIMIT);
+    expect(view.pastDebriefs[0]).toMatchObject({ eventKey: KEY, name: RACE.name, endDate: null, finishTimeMinutes: 118 });
+  });
+
+  describe("for a group member", () => {
+    const groupDebrief = (i: number) => debriefDoc(i, { source: "group", groupId: "g1", eventName: `Group race ${i}` });
+
+    it("lists their own debriefs only, group-source ones included, not the leader's or another member's (edge 14)", async () => {
+      await seedGroup();
+      await seedDebriefs("mem", 3, (i) => i === 1 ? { source: "group", groupId: "g1", eventName: "Group race 1" } : {});
+      await seedDebriefs("lead", 12, () => ({ eventName: "Leader race" }));
+      await db.doc(`users/mem2/raceDebriefs/${groupDebrief(5).eventKey}`).set(groupDebrief(5));
+      await db.doc(`groups/g1/raceDebriefs/${groupDebrief(6).eventKey}`).set(groupDebrief(6));
+      const member = await listOf("mem");
+      expect(member.pastDebriefs.map((d) => d.name)).toEqual(["Race 2", "Group race 1", "Race 0"]);
+      expect(member.moreDebriefs).toBe(false);
+      const leader = await listOf("lead", PAGO);
+      expect(leader.pastDebriefs).toHaveLength(12);
+      expect(leader.pastDebriefs.every((d) => d.name === "Leader race")).toBe(true);
+      expect((await listOf("mem2")).pastDebriefs.map((d) => d.name)).toEqual(["Group race 5"]);
+    });
+
+    it("bounds a member's list at 50 with the more flag, and still shows the group's banner", async () => {
+      await seedGroup();
+      await seedDebriefs("mem", 60);
+      const view = await call(getAfterRace, "mem", { timeZone: SG });
+      expect(view.pastDebriefs).toHaveLength(LIST_LIMIT);
+      expect(view.moreDebriefs).toBe(true);
+      expect(view).toMatchObject({ event: { key: KEY }, banner: { kind: "howDidItGo" } });
+    });
+  });
+});
+
 describe("saveRaceDebrief for a solo athlete", () => {
   it("stores the answers and moves the recovery phase end by body and outcome (edge 8)", async () => {
     const program = await seedSolo("p1");
