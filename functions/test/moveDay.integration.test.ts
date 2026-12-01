@@ -10,7 +10,7 @@ import { easyDaysPlan, easyDaysWeek } from "../src/lib/easyDays";
 
 const db = getTestDb();
 
-type Callable = { run: (req: unknown) => Promise<unknown> };
+type Callable = { run(req: unknown): Promise<unknown> };
 const call = (uid: string, data: unknown) => (moveProgramDay as unknown as Callable).run({ auth: { uid }, data });
 
 const ex = (name: string) => ({ name, sets: 3, reps: "8", rir: "2", rest_seconds: 90, load_note: null, substitution_note: null });

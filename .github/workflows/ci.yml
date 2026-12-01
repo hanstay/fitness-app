@@ -38,6 +38,12 @@ jobs:
       - name: Typecheck / build
         run: npm run build
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck tests
+        run: npm run typecheck:test
+
       # The check-in page parses Hevy CSVs with a bundle built from src/web and
       # committed under public/js/generated. Fail if it wasn't rebuilt.
       - name: Browser bundle is up to date
@@ -60,6 +66,33 @@ jobs:
       # emulator instance/project, so they must not run concurrently.
       - name: LLM generation integration tests
         run: npx firebase-tools emulators:exec --only firestore --project demo-ci "npx vitest run --no-file-parallelism test/*.integration.test.ts"
+
+  unit-tests-time-zones:
+    name: unit tests (${{ matrix.tz }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [Asia/Singapore, Pacific/Kiritimati, Pacific/Pago_Pago]
+    defaults:
+      run:
+        working-directory: functions
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Unit tests
+        run: npx vitest run --exclude "**/test/rules.test.ts" --exclude "**/*.integration.test.ts"
 
   # The Auth onCreate trigger is a 1st-gen function, which can't run on Node
   # 24, so it lives in its own Node 22 codebase (see firebase.json). No build

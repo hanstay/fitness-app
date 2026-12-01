@@ -1,11 +1,12 @@
 import { readFileSync } from "fs";
+import { join } from "path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { parseHevyCsvToCurrentLifts } from "../src/lib/hevyParser";
 
 // A representative Hevy export committed alongside the tests (resolved relative
 // to this file so it works on any machine). Its most recent session is dated
 // within the parser's recency window relative to the fixed test date.
-const SAMPLE_CSV_PATH = new URL("./fixtures/hevy-sample.csv", import.meta.url);
+const SAMPLE_CSV_PATH = join(__dirname, "fixtures", "hevy-sample.csv");
 
 describe("parseHevyCsvToCurrentLifts", () => {
   beforeEach(() => {

@@ -1,13 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { applySessionLoads } from "../src/lib/sessionLoads";
-import type { SessionOutput } from "../src/lib/schemas";
+import type { SessionLoadsOutput, SessionOutput } from "../src/lib/schemas";
 
 const ex = (name: string) => ({ name, sets: 1, reps: "10 min", rir: "n/a", rest_seconds: 0, load_note: null, substitution_note: null });
 
 describe("applySessionLoads", () => {
   it("gives repeated exercise names their own load, in order", () => {
-    const sessions = [{ day: "Tuesday", label: "Run", focus_note: null, exercises: [ex("Running"), ex("Squat (Barbell)"), ex("Running"), ex("Running")] }];
-    const loads = [{ day: "Tuesday", exercises: [
+    const sessions: SessionOutput[] = [{ day: "Tuesday", label: "Run", focus_note: null, exercises: [ex("Running"), ex("Squat (Barbell)"), ex("Running"), ex("Running")] }];
+    const loads: SessionLoadsOutput = [{ day: "Tuesday", exercises: [
       { name: "Running", load_note: "warm-up, zone 2" },
       { name: "Squat (Barbell)", load_note: "100kg" },
       { name: "Running", load_note: "tempo 5:00/km" },
@@ -18,7 +18,7 @@ describe("applySessionLoads", () => {
   });
 
   it("leaves an exercise alone when there are fewer loads than occurrences, or none for its day", () => {
-    const sessions = [
+    const sessions: SessionOutput[] = [
       { day: "Tuesday", label: "Run", focus_note: null, exercises: [ex("Running"), ex("Running")] },
       { day: "Friday", label: "Run", focus_note: null, exercises: [ex("Running")] },
     ];
