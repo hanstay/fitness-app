@@ -4,6 +4,8 @@ import {
   afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, debriefWriteFailure, pastResultFor, pastEventLine,
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
+// @ts-expect-error: a browser module with no types
+import * as afterRaceViewModule from "../../public/js/after-race-view.js";
 
 const RACE = { key: "2026-11-29_abcdef1234", name: "City Doubles Race", date: "2026-11-29", endDate: null };
 
@@ -405,5 +407,175 @@ describe("debriefWriteFailure", () => {
         canRetry: false,
       });
     }
+  });
+});
+
+type DebriefCard = { kind: "write" | "read"; text: string; href: string } | null;
+const debriefCard = (afterRace: unknown): DebriefCard =>
+  (afterRaceViewModule as unknown as { debriefCard: (a: unknown) => DebriefCard }).debriefCard(afterRace);
+
+const SECTIONS = { result: "Alex finished City Doubles Race in 1:45.", wentWell: "Steady pacing.", limitedYou: null, leadUp: "Consistent weeks." };
+const answered = (over: Record<string, unknown> = {}) => ({
+  status: "answered",
+  answers: { outcome: "asHoped", finishTimeMinutes: 105, heldBack: null, body: "sore", next: "keepFit" },
+  sections: null,
+  nextLine: null,
+  pending: true,
+  ...over,
+});
+const written = (over: Record<string, unknown> = {}) => answered({ sections: SECTIONS, pending: false, ...over });
+
+describe("debriefCard", () => {
+  it("offers to write a debrief whose answers are saved but not written", () => {
+    expect(debriefCard(view({ debrief: answered() }))).toEqual({
+      kind: "write",
+      text: "Your race debrief is ready to write",
+      href: "debrief.html",
+    });
+  });
+
+  it("offers to read a written debrief during recovery", () => {
+    expect(debriefCard(view({ debrief: written() }))).toEqual({
+      kind: "read",
+      text: "Read your race debrief",
+      href: "debrief.html",
+    });
+  });
+
+  it("links without an event key, as debrief.html shows the current event", () => {
+    expect(debriefCard(view({ debrief: written() }))?.href).not.toContain("?");
+    expect(debriefCard(view({ debrief: answered() }))?.href).not.toContain("?");
+  });
+
+  it("trusts the pending flag when sections exist for older answers", () => {
+    expect(debriefCard(view({ debrief: answered({ sections: SECTIONS, pending: true }) }))?.kind).toBe("write");
+  });
+
+  it("treats a missing pending flag with no sections as not written", () => {
+    expect(debriefCard(view({ debrief: answered({ pending: undefined }) }))?.kind).toBe("write");
+  });
+
+  describe("read window with a recovery end", () => {
+    it.each([
+      ["the day before recovery ends", "2026-12-05", "read"],
+      ["the last day of recovery", "2026-12-06", "read"],
+      ["the day after recovery ends", "2026-12-07", null],
+      ["long after recovery", "2027-01-15", null],
+    ])("%s", (_label, today, kind) => {
+      const card = debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-06" }));
+      expect(card?.kind ?? null).toBe(kind);
+    });
+
+    it("keeps offering to write after recovery ends only when sections are missing", () => {
+      expect(debriefCard(view({ today: "2026-12-20", debrief: answered() }))?.kind).toBe("write");
+    });
+  });
+
+  describe("read window without a recovery end", () => {
+    it.each([
+      ["the day after the event", "2026-11-30", "read"],
+      ["7 days after the event", "2026-12-06", "read"],
+      ["8 days after the event", "2026-12-07", null],
+    ])("single-day event, %s", (_label, today, kind) => {
+      expect((debriefCard(view({ today, debrief: written(), recoveryEnd: null }))?.kind) ?? null).toBe(kind);
+    });
+
+    it("counts from the last day of a multi-day event", () => {
+      const event = { ...RACE, date: "2026-11-28", endDate: "2026-11-30" };
+      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
+      expect(at("2026-12-07")).toBe("read");
+      expect(at("2026-12-08")).toBeNull();
+    });
+
+    it("counts across a month and year boundary", () => {
+      const event = { ...RACE, date: "2026-12-28", endDate: null };
+      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
+      expect(at("2027-01-04")).toBe("read");
+      expect(at("2027-01-05")).toBeNull();
+    });
+  });
+
+  it("uses the user's local today, not the machine clock", () => {
+    const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-06" }))?.kind ?? null;
+    expect(at("2026-12-06")).toBe("read");
+    expect(at("2026-12-07")).toBeNull();
+  });
+
+  it.each(["skipped", "didNotRace"])("shows nothing for a %s debrief", (status) => {
+    expect(debriefCard(view({ debrief: { status, answers: null, sections: null, nextLine: null, pending: false } }))).toBeNull();
+  });
+
+  it("shows nothing while the how-did-it-go banner shows", () => {
+    expect(debriefCard(view({ banner: { kind: "howDidItGo", sources: [] }, debrief: null }))).toBeNull();
+  });
+
+  it("shows nothing while the done banner shows", () => {
+    expect(debriefCard(view({ banner: { kind: "done", sources: ["Strava"] }, debrief: null }))).toBeNull();
+  });
+
+  it("shows nothing when a banner shows even alongside a debrief", () => {
+    expect(debriefCard(view({ banner: { kind: "done", sources: [] }, debrief: written() }))).toBeNull();
+  });
+
+  it("shows nothing when there is no event", () => {
+    expect(debriefCard(view({ event: null, debrief: null }))).toBeNull();
+    expect(debriefCard(view({ event: null, debrief: written() }))).toBeNull();
+  });
+
+  it("shows nothing when there is no debrief", () => {
+    expect(debriefCard(view({ debrief: null }))).toBeNull();
+  });
+
+  it("shows nothing for no result at all", () => {
+    expect(debriefCard(null)).toBeNull();
+    expect(debriefCard(undefined)).toBeNull();
+  });
+
+  describe("group members", () => {
+    it("shows nothing when the member has no debrief of their own", () => {
+      expect(debriefCard(view({ role: "member", debrief: null, leaderName: "Sam" }))).toBeNull();
+    });
+
+    it("shows the write card for a member whose own answers are saved", () => {
+      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: answered() }))?.kind).toBe("write");
+    });
+
+    it("shows the read card for a member whose own debrief is written", () => {
+      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: written() }))?.kind).toBe("read");
+    });
+
+    it("shows nothing for a member who skipped", () => {
+      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: { status: "skipped", answers: null, sections: null, nextLine: null, pending: false } }))).toBeNull();
+    });
+  });
+
+  it("works the same for leaders and solo athletes", () => {
+    for (const role of ["leader", "solo"]) {
+      expect(debriefCard(view({ role, debrief: written() }))?.kind).toBe("read");
+    }
+  });
+
+  it("never blames the user in its copy", () => {
+    const texts = [debriefCard(view({ debrief: answered() })), debriefCard(view({ debrief: written() }))].map((c) => c?.text ?? "");
+    for (const text of texts) {
+      expect(text).not.toMatch(/\b(you (forgot|missed|didn't|haven't|failed)|still|overdue|late|yet)\b/i);
+    }
+  });
+});
+
+describe("afterRaceCards banner is unchanged by debrief cards", () => {
+  it("still shows the how-did-it-go banner before any answers", () => {
+    const { banner } = afterRaceCards(view({ banner: { kind: "howDidItGo", sources: [] } }));
+    expect(banner).toMatchObject({ kind: "howDidItGo", title: "How did City Doubles Race go?" });
+    expect(banner.actions.map((a: { href: string }) => a.href)).toEqual(["debrief.html", "debrief.html?outcome=didNotRace"]);
+  });
+
+  it("still shows the done banner with the sources logged", () => {
+    const { banner } = afterRaceCards(view({ banner: { kind: "done", sources: ["Strava"] } }));
+    expect(banner).toMatchObject({ kind: "done", title: "City Doubles Race done" });
+  });
+
+  it("still shows no banner once answers are saved", () => {
+    expect(afterRaceCards(view({ debrief: answered() })).banner).toBeNull();
   });
 });
