@@ -518,8 +518,8 @@ describe("a group's race debrief", () => {
 
   it("shows each member the banner on their own local date, in every zone (edge 3)", async () => {
     await seedGroup();
-    for (const [uid, tz] of [["lead", PAGO], ["mem", KIRITIMATI], ["mem2", SG]] as const) {
-      expect(await viewOf(uid, tz)).toMatchObject({ today: "2026-11-30", banner: { kind: "howDidItGo" } });
+    for (const [uid, tz, today] of [["lead", PAGO, "2026-11-30"], ["mem", KIRITIMATI, "2026-12-01"], ["mem2", SG, "2026-11-30"]] as const) {
+      expect(await viewOf(uid, tz)).toMatchObject({ today, banner: { kind: "howDidItGo" } });
     }
   });
 
@@ -579,6 +579,7 @@ describe("a group's race debrief", () => {
     await save("mem", none, KIRITIMATI);
     expect(await recoveryEnd(program)).toBe("2026-11-30");
 
+    await clearFirestoreEmulator();
     const mixed = await seedGroup();
     await save("mem", none, KIRITIMATI);
     await save("lead", { body: "sore" }, PAGO);
