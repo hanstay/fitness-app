@@ -740,4 +740,24 @@ describe("easy days after a tune-up race", () => {
     expect(p.running.pacesNote).toBe(
       "Easy days after Half Marathon, until Sat 5 Dec. Zone 1–2, conversational effort. Keep it easy.\nFresh paces.");
   });
+
+  it.each([
+    ["a brand-new plan", null],
+    ["an update whose block starts after the race", { ...build, startDate: "2026-11-29" }],
+  ])("gives no easy days after a race with no later event, on %s", async (_, block) => {
+    const events = [tuneUpEvents[0]];
+    if (block) {
+      await seedTuneUp("e8", events, [block]);
+    } else {
+      await seedUser("e8", { events });
+      await db.doc("users/e8/state/summary").set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-11-30" } }, { merge: true });
+      await db.doc("users/e8/activities/a1").set({ date: "2026-11-28", type: "Run", training_load: 82, duration_s: 5400 });
+    }
+
+    const result = await runGenerateProgram("e8");
+
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText).not.toContain("Easy days after");
+    expect(result.changeSummary ?? []).not.toContainEqual(expect.stringContaining("Easy days"));
+    expect(await activeProgram("e8")).not.toHaveProperty("easyDays");
+  });
 });
