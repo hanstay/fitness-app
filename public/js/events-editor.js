@@ -33,7 +33,6 @@ export function shiftEndDate(endDate, fromDate, toDate) {
 function eventRow(event = {}) {
   const row = document.createElement("div");
   row.className = "event-row";
-  row.style.cssText = "display:flex; gap:8px; align-items:center; margin-bottom:8px";
   row.keptFields = Object.fromEntries(KEPT_FIELDS.filter((f) => event[f] != null).map((f) => [f, event[f]]));
 
   const nameInput = document.createElement("input");
@@ -42,18 +41,15 @@ function eventRow(event = {}) {
   nameInput.placeholder = "Event name (e.g. Hyrox London)";
   nameInput.maxLength = 120;
   nameInput.value = event.name || "";
-  nameInput.style.flex = "1";
 
   const dateInput = document.createElement("input");
   dateInput.className = "input event-date";
   dateInput.type = "date";
   dateInput.value = event.date || "";
-  dateInput.style.cssText = "flex:0 0 auto; width:auto";
 
   const pastTag = document.createElement("span");
   pastTag.className = "pill past";
   pastTag.textContent = "Past event";
-  pastTag.style.flex = "0 0 auto";
   const showPastTag = () => {
     pastTag.style.display = isPastEvent({ ...row.keptFields, date: dateInput.value }) ? "" : "none";
   };
@@ -72,7 +68,6 @@ function eventRow(event = {}) {
   removeBtn.type = "button";
   removeBtn.setAttribute("aria-label", "Remove event");
   removeBtn.textContent = "✕";
-  removeBtn.style.flex = "0 0 auto";
   removeBtn.addEventListener("click", () => row.remove());
 
   row.append(nameInput, dateInput, pastTag, removeBtn);

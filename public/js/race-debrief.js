@@ -6,7 +6,7 @@ import { requireOnboarded } from "./auth-guard.js";
 import { bindMessages } from "./ui-messages.js";
 import { loadAfterRace, timeZone } from "./after-race.js";
 import {
-  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine,
+  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, failureMessage,
 } from "./after-race-view.js";
 
 const session = await requireOnboarded();
@@ -50,7 +50,7 @@ function renderForm(view, { event, answers }) {
     </fieldset>
     <div class="field" id="finishField">
       <label for="finishTime">Finish time <span class="muted">(optional)</span></label>
-      <input class="input" id="finishTime" type="text" inputmode="text" autocomplete="off" placeholder="1:36:20"
+      <input class="input" id="finishTime" type="text" inputmode="text" autocomplete="off" placeholder="1:36"
         value="${esc(formatFinishTime(answers?.finishTimeMinutes) ?? "")}" aria-describedby="finishHint">
       <p class="hint" id="finishHint">Hours and minutes, like 1:36.</p>
     </div>
@@ -140,7 +140,7 @@ function renderForm(view, { event, answers }) {
       location.href = "dashboard.html";
     } catch (err) {
       done();
-      showError(`Couldn't skip right now: ${err.message || err}`);
+      showError(failureMessage(err));
     }
   });
 }
@@ -149,18 +149,19 @@ function renderForm(view, { event, answers }) {
 // running at the same time leaves them saved, with the week as it was.
 async function afterSaveError(err, done) {
   const view = await loadAfterRace().catch(() => null);
-  if (err?.code === "functions/failed-precondition" && view?.debrief) {
+  const failure = debriefSaveFailure(err);
+  if (failure.saved && view?.debrief) {
     history.replaceState(null, "", "debrief.html");
     render(view);
     showSuccess("Saved your answers. Your plan is being updated right now, so your recovery week stays as it is for now.", { autoDismissMs: 0 });
     return;
   }
   done();
-  showError(`Couldn't save your debrief: ${err.message || err}`);
+  showError(failure.message);
 }
 
 async function renderRead({ event, past }) {
-  body.innerHTML = `<section><div class="state-box"><span class="spinner lg"></span><p style="margin-top:12px">Writing your debrief…</p></div></section>`;
+  body.innerHTML = `<section><div class="state-box" role="status" aria-live="polite"><span class="spinner lg"></span><p style="margin-top:12px">Writing your debrief…</p></div></section>`;
   try {
     const { data } = await httpsCallable(functions, "generateRaceDebrief", { timeout: GENERATE_TIMEOUT_MS })({ eventKey: event.key, timeZone: timeZone() });
     body.innerHTML = `<section>
