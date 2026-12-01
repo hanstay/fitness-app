@@ -447,27 +447,51 @@ describe("debriefCard", () => {
     expect(debriefCard(view({ debrief: answered() }))?.href).not.toContain("?");
   });
 
-  it("trusts the pending flag when sections exist for older answers", () => {
-    expect(debriefCard(view({ debrief: answered({ sections: SECTIONS, pending: true }) }))?.kind).toBe("write");
-  });
-
-  it("treats a missing pending flag with no sections as not written", () => {
-    expect(debriefCard(view({ debrief: answered({ pending: undefined }) }))?.kind).toBe("write");
+  it("goes back to write when edited answers leave the written sections behind", () => {
+    expect(debriefCard(view({ debrief: answered() }))?.kind).toBe("write");
   });
 
   describe("read window with a recovery end", () => {
     it.each([
-      ["the day before recovery ends", "2026-12-05", "read"],
-      ["the last day of recovery", "2026-12-06", "read"],
-      ["the day after recovery ends", "2026-12-07", null],
+      ["the day before recovery ends", "2026-12-02", "read"],
+      ["the last day of recovery", "2026-12-03", "read"],
+      ["the day after recovery ends", "2026-12-04", null],
+      ["inside the 7-day fallback but past recovery", "2026-12-06", null],
       ["long after recovery", "2027-01-15", null],
-    ])("%s", (_label, today, kind) => {
-      const card = debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-06" }));
+    ])("recovery ending 3 Dec, %s", (_label, today, kind) => {
+      const card = debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-03" }));
       expect(card?.kind ?? null).toBe(kind);
     });
 
-    it("keeps offering to write after recovery ends only when sections are missing", () => {
-      expect(debriefCard(view({ today: "2026-12-20", debrief: answered() }))?.kind).toBe("write");
+    it("shows through a long recovery, past the 7-day fallback", () => {
+      const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-20" }))?.kind ?? null;
+      expect(at("2026-12-15")).toBe("read");
+      expect(at("2026-12-20")).toBe("read");
+      expect(at("2026-12-21")).toBeNull();
+    });
+
+    it("stops 21 days after the event's last day even if recovery runs on", () => {
+      const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
+      expect(at("2026-12-20")).toBe("read");
+      expect(at("2026-12-21")).toBeNull();
+      expect(at("2027-01-10")).toBeNull();
+    });
+
+    it("caps from the last day of a multi-day event", () => {
+      const event = { ...RACE, date: "2026-11-28", endDate: "2026-11-30" };
+      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
+      expect(at("2026-12-21")).toBe("read");
+      expect(at("2026-12-22")).toBeNull();
+    });
+
+    it("keeps offering to write after recovery ends when sections are missing", () => {
+      expect(debriefCard(view({ today: "2026-12-10", debrief: answered(), recoveryEnd: "2026-12-03" }))?.kind).toBe("write");
+    });
+
+    it("does not offer to write more than 60 days after the event", () => {
+      const at = (today: string) => debriefCard(view({ today, debrief: answered(), recoveryEnd: null }))?.kind ?? null;
+      expect(at("2027-01-28")).toBe("write");
+      expect(at("2027-01-29")).toBeNull();
     });
   });
 
@@ -493,16 +517,38 @@ describe("debriefCard", () => {
       expect(at("2027-01-04")).toBe("read");
       expect(at("2027-01-05")).toBeNull();
     });
+
+    it("reappears when recovery leaves the roadmap, until 7 days after the event", () => {
+      const at = (today: string, recoveryEnd: string | null) => debriefCard(view({ today, debrief: written(), recoveryEnd }))?.kind ?? null;
+      expect(at("2026-12-05", "2026-12-03")).toBeNull();
+      expect(at("2026-12-05", null)).toBe("read");
+    });
   });
 
-  it("uses the user's local today, not the machine clock", () => {
-    const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-06" }))?.kind ?? null;
-    expect(at("2026-12-06")).toBe("read");
-    expect(at("2026-12-07")).toBeNull();
+  it("goes by the user's local today, far from the machine clock", () => {
+    const event = { ...RACE, key: "2030-03-10_abcdef1234", date: "2030-03-10" };
+    const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: "2030-03-16" }))?.kind ?? null;
+    expect(at("2030-03-16")).toBe("read");
+    expect(at("2030-03-17")).toBeNull();
   });
 
-  it.each(["skipped", "didNotRace"])("shows nothing for a %s debrief", (status) => {
-    expect(debriefCard(view({ debrief: { status, answers: null, sections: null, nextLine: null, pending: false } }))).toBeNull();
+  it("goes from write to read for a didn't-finish answer", () => {
+    const answers = { outcome: "didNotFinish", finishTimeMinutes: null, heldBack: null, body: "hurts", next: "takeBreak" };
+    expect(debriefCard(view({ debrief: answered({ answers }) }))?.kind).toBe("write");
+    expect(debriefCard(view({ debrief: written({ answers }) }))?.kind).toBe("read");
+  });
+
+  it("shows a member their card while the group's next goal is waiting", () => {
+    const nextGoal = { show: false, waiting: true, myPick: "keepFit" };
+    expect(debriefCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: written() }))?.kind).toBe("read");
+    expect(debriefCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: answered() }))?.kind).toBe("write");
+  });
+
+  it.each([
+    ["skipped", null],
+    ["didNotRace", { outcome: "didNotRace", finishTimeMinutes: null, heldBack: null, body: "fresh", next: "keepFit" }],
+  ])("shows nothing for a %s debrief", (status, answers) => {
+    expect(debriefCard(view({ debrief: { status, answers, sections: null, nextLine: null, pending: false } }))).toBeNull();
   });
 
   it("shows nothing while the how-did-it-go banner shows", () => {
