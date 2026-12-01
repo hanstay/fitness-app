@@ -640,6 +640,16 @@ describe("a group's race debrief", () => {
     expect((await viewOf("mem", PAGO)).nextGoal.show).toBe(false);
   });
 
+  it("keeps the group's upcoming events to the limit the group form enforces", async () => {
+    await seedGroup();
+    const upcoming = Array.from({ length: 10 }, (_, i) => ({ name: `Event ${i}`, date: `2027-0${(i % 9) + 1}-15` }));
+    await db.doc("groups/g1").update({ events: [RACE, ...upcoming] });
+    await expect(call(setNextGoal, "lead", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-10-01" } }))
+      .rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
+    expect((await db.doc("groups/g1").get()).get("events")).toEqual([RACE, ...upcoming]);
+    expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toBeUndefined();
+  });
+
   it("closes the card for everyone when the leader picks no event (edge 20)", async () => {
     await seedGroup();
     await call(setNextGoal, "lead", { eventKey: KEY, choice: "noEvent" });
