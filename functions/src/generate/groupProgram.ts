@@ -235,9 +235,11 @@ async function followedPrescription(
   uid: string,
   previousGroupProgram: DocumentData | null,
   currentSharedProgram: ProgramSharedOutput,
+  currentEasyDays: StoredEasyDays | null,
   timeZone: string | undefined
 ): Promise<PrescriptionProgram> {
   const base = previousGroupProgram ?? currentSharedProgram;
+  const baseEasyDays: StoredEasyDays | null | undefined = previousGroupProgram ? previousGroupProgram.easyDays : currentEasyDays;
   const memberSnap = await db.doc(`groups/${groupId}/members/${uid}`).get().catch(() => null);
   const sessionLoads = memberSnap?.data()?.sessionLoads;
   const createdAtMs = previousGroupProgram?.createdAt?.toMillis?.();
@@ -245,7 +247,7 @@ async function followedPrescription(
     title: base.title,
     createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null,
     weeklyStructure: base.weeklyStructure,
-    sessions: Array.isArray(sessionLoads) ? applySessionLoads(base.sessions, sessionLoads) : base.sessions,
+    sessions: Array.isArray(sessionLoads) ? applySessionLoads(base.sessions, sessionLoads, baseEasyDays?.weekdays) : base.sessions,
   };
 }
 
@@ -427,7 +429,7 @@ export async function runGenerateGroupProgram(
   // even though the layer commits later (see public/js/plan-update-readiness.js).
   const inputsReadAt = Timestamp.now();
   const memberToday = localDate(new Date(), memberTimeZone);
-  const prescription = await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram, memberTimeZone);
+  const prescription = await followedPrescription(db, groupId, uid, activeGroupProgram, sharedProgram, easyDays, memberTimeZone);
   const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
     await gatherGroundingData(db, uid, prescription, memberToday, memberTimeZone);
 
@@ -553,7 +555,7 @@ export async function runGenerateGroupProgram(
     return {};
   });
 
-  const sessions = applySessionLoads(sharedProgram.sessions, memberLayer.sessionLoads);
+  const sessions = applySessionLoads(sharedProgram.sessions, memberLayer.sessionLoads, easyDays?.weekdays);
 
   return {
     programId: groupProgramRef!.id,
