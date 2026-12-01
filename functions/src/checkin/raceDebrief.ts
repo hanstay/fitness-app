@@ -10,9 +10,10 @@ import { createHash } from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import type { z } from "zod";
 import {
-  AFTER_RACE_WINDOW_DAYS, AfterRaceEvent, adjustedRecoveryEnd, debriefNextLine, didNotRaceRecoveryEnd, eventKey, findAfterRaceEvent, groupAdjustment,
-  nextEventAfter, nextGoalOpen, recoveryPhaseIndex, withRecoveryEnd, PlanSnapshot,
+  AFTER_RACE_WINDOW_DAYS, AfterRaceEvent, debriefNextLine, eventKey, findAfterRaceEvent, hasDebriefAnswers,
+  nextEventAfter, nextGoalOpen, plannedRecovery, recoveryPhaseIndex, withRecoveryEnd, PlanSnapshot,
 } from "../lib/afterRace";
+import { afterRaceRef, debriefRef } from "../generate/afterRaceInputs";
 import { buildRaceDebriefPrompt, RACE_DEBRIEF_TOOL, RACE_DEBRIEF_TOOL_DESCRIPTION } from "../lib/raceDebriefPrompt";
 import {
   GroupEventInput, NextGoalInput, RaceDebriefAnswers, RaceDebriefOutput, afterRaceRequestSchema, nextGoalInputSchema,
@@ -81,13 +82,10 @@ function parse<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, data: unknown): T
 }
 
 const lastDayOfEvent = (event: AfterRaceEvent) => event.endDate ?? event.date;
-const debriefRef = (db: Firestore, uid: string, key: string) => db.doc(`users/${uid}/raceDebriefs/${key}`);
-const afterRaceRef = (db: Firestore, groupId: string, key: string) => db.doc(`groups/${groupId}/afterRace/${key}`);
 const activeGroupProgram = (db: Firestore, groupId: string) =>
   db.collection(`groups/${groupId}/programs`).where("status", "==", "active").limit(1);
 const inFlight = (summary: DocumentSnapshot) =>
   isGenerationInFlight(summary.get("programGenerationStatus"), summary.get("programGenerationStartedAt")?.toDate?.() ?? null, Date.now());
-const hasAnswers = (status: unknown) => status === "answered" || status === "didNotRace";
 
 async function loadPlan(db: Firestore, uid: string, timeZone: string): Promise<Plan> {
   const [summary, user] = await Promise.all([db.doc(`users/${uid}/state/summary`).get(), db.doc(`users/${uid}`).get()]);
@@ -211,45 +209,11 @@ async function saveAnswers(db: Firestore, plan: Plan, event: AfterRaceEvent, ans
   });
 }
 
-interface RecoveryRecord {
-  baseDays: number;
-  baseEnd: string;
-  adjustDays: number;
-  appliedEnd: string;
-  programId: string;
-}
-
-function plannedRecovery(params: {
-  lastDay: string;
-  phaseEnd: string;
-  stored: Partial<RecoveryRecord> | null | undefined;
-  answers: RaceDebriefAnswers[];
-  today: string;
-  events: DatedEvent[];
-  programId: string;
-}): RecoveryRecord {
-  const { lastDay, phaseEnd, stored, answers, events, programId } = params;
-  const firstDay = addDays(lastDay, 1);
-  const today = params.today < firstDay ? firstDay : params.today;
-  const baseDays = stored?.baseDays ?? daysBetween(lastDay, phaseEnd);
-  const baseEnd = stored?.baseEnd ?? phaseEnd;
-  if (answers.length && answers.every((a) => a.outcome === "didNotRace")) {
-    const appliedEnd = didNotRaceRecoveryEnd({ today, body: answers.some((a) => a.body === "hurts") ? "hurts" : "fresh" });
-    return { baseDays, baseEnd, adjustDays: daysBetween(lastDay, appliedEnd) - baseDays, appliedEnd, programId };
-  }
-  const next = nextEventAfter(events, lastDay, today);
-  const adjustDays = groupAdjustment(answers);
-  const appliedEnd = adjustedRecoveryEnd({
-    lastDay, baseDays, adjustDays, today, nextEventDate: next ? (next.date ?? lastDayOf(next)) : null,
-  }) ?? today;
-  return { baseDays, baseEnd, adjustDays, appliedEnd, programId };
-}
-
 /**
  * Sets the end of the Recover & Reset phase after the event from the saved
  * answers, recomputed from its first length each time. Null when the plan
- * has no such phase yet. Refused while a plan update is running, which
- * would write over it.
+ * has no such phase yet. A phase that has already ended stays as it is.
+ * Refused while a plan update is running, which would write over it.
  */
 function applyRecovery(db: Firestore, plan: Plan, event: AfterRaceEvent, events: DatedEvent[], updatingMessage: string) {
   return plan.groupId
@@ -269,10 +233,12 @@ async function applyPersonalRecovery(db: Firestore, plan: Plan, event: AfterRace
     const roadmap = (program.get("roadmap") ?? []) as Phase[];
     const index = recoveryPhaseIndex(roadmap, lastDay);
     if (index < 0) return null;
+    const phaseEnd = roadmap[index].endDate as string;
+    if (phaseEnd < plan.planToday) return phaseEnd;
     if (inFlight(summary)) throw new HttpsError("failed-precondition", updatingMessage);
     const recovery = plannedRecovery({
-      lastDay, phaseEnd: roadmap[index].endDate as string, stored: debrief.get("recovery"),
-      answers: hasAnswers(debrief.get("status")) ? [debrief.get("answers")] : [],
+      lastDay, phaseEnd, stored: debrief.get("recovery"),
+      answers: hasDebriefAnswers(debrief.get("status")) ? [debrief.get("answers")] : [],
       today: plan.planToday, events, programId: program.id,
     });
     tx.update(programRef, { roadmap: withRecoveryEnd(roadmap, index, recovery.appliedEnd) });
@@ -294,6 +260,8 @@ async function applyGroupRecovery(
     const roadmap = (program.get("roadmap") ?? []) as Phase[];
     const index = recoveryPhaseIndex(roadmap, lastDay);
     if (index < 0) return null;
+    const phaseEnd = roadmap[index].endDate as string;
+    if (phaseEnd < plan.planToday) return phaseEnd;
     const memberUids = (group.get("memberUids") ?? []) as string[];
     if (!memberUids.length) return null;
     const summaries = await tx.getAll(...memberUids.map((m) => db.doc(`users/${m}/state/summary`)));
@@ -301,10 +269,10 @@ async function applyGroupRecovery(
     if (following.some(inFlight)) throw new HttpsError("failed-precondition", updatingMessage);
     const debriefs = await tx.getAll(...memberUids.map((m) => debriefRef(db, m, event.key)));
     const answers = debriefs
-      .filter((d) => d.get("groupId") === groupId && hasAnswers(d.get("status")))
+      .filter((d) => d.get("groupId") === groupId && hasDebriefAnswers(d.get("status")))
       .map((d) => d.get("answers") as RaceDebriefAnswers);
     const recovery = plannedRecovery({
-      lastDay, phaseEnd: roadmap[index].endDate as string, stored: after.get("recovery"),
+      lastDay, phaseEnd, stored: after.get("recovery"),
       answers, today: plan.planToday, events, programId: program.id,
     });
     tx.update(program.ref, { roadmap: withRecoveryEnd(roadmap, index, recovery.appliedEnd) });
@@ -421,7 +389,7 @@ async function nextGoalView(db: Firestore, plan: Plan, event: AfterRaceEvent | n
   const after = await afterRaceRef(db, plan.groupId!, event.key).get();
   const open = nextGoalOpen({ event, events: plan.events, today: plan.viewerToday, nextGoal: after.get("nextGoal") });
   if (plan.role === "member") {
-    const myPick = hasAnswers(own?.status) ? own!.answers.next : null;
+    const myPick = hasDebriefAnswers(own?.status) ? own!.answers.next : null;
     return { show: false, waiting: open, myPick };
   }
   const group = await db.doc(`groups/${plan.groupId}`).get();
@@ -429,7 +397,7 @@ async function nextGoalView(db: Firestore, plan: Plan, event: AfterRaceEvent | n
   const docs = memberUids.length ? await db.getAll(...memberUids.map((m) => debriefRef(db, m, event.key))) : [];
   const picks = { anotherEvent: 0, keepFit: 0, takeBreak: 0, noAnswer: 0 };
   for (const d of docs) {
-    const next: unknown = hasAnswers(d.get("status")) ? d.get("answers.next") : null;
+    const next: unknown = hasDebriefAnswers(d.get("status")) ? d.get("answers.next") : null;
     picks[next === "anotherEvent" || next === "keepFit" || next === "takeBreak" ? next : "noAnswer"]++;
   }
   return { show: open, waiting: false, picks };
@@ -468,7 +436,7 @@ export const getAfterRace = onCall(async (request) => {
       status,
       answers: own!.answers ?? null,
       sections: status === "answered" && !pending ? sectionsOf(own!.debrief) : null,
-      nextLine: nextLineFor(plan, event, hasAnswers(status) ? own!.answers : null),
+      nextLine: nextLineFor(plan, event, hasDebriefAnswers(status) ? own!.answers : null),
       pending,
     } : null,
     recoveryEnd: event ? recoveryEndIn(plan.roadmap, event) : null,
@@ -503,7 +471,7 @@ export const generateRaceDebrief = onCall({ secrets: ["ANTHROPIC_API_KEY"], time
   const doc = (await ref.get()).data();
   const status = doc?.status as Status | null | undefined;
   if (!doc || !status) throw new HttpsError("failed-precondition", "Answer a few questions about the race first.");
-  const answers = hasAnswers(status) ? (doc.answers as RaceDebriefAnswers) : null;
+  const answers = hasDebriefAnswers(status) ? (doc.answers as RaceDebriefAnswers) : null;
   const nextLine = nextLineFor(plan, event, answers);
   if (status !== "answered" || !answers) return { status, sections: null, nextLine, basedOn: [] };
   if (doc.debrief?.answersHash === doc.answersHash) {
