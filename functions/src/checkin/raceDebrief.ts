@@ -228,7 +228,9 @@ function plannedRecovery(params: {
   events: DatedEvent[];
   programId: string;
 }): RecoveryRecord {
-  const { lastDay, phaseEnd, stored, answers, today, events, programId } = params;
+  const { lastDay, phaseEnd, stored, answers, events, programId } = params;
+  const firstDay = addDays(lastDay, 1);
+  const today = params.today < firstDay ? firstDay : params.today;
   const baseDays = stored?.baseDays ?? daysBetween(lastDay, phaseEnd);
   const baseEnd = stored?.baseEnd ?? phaseEnd;
   if (answers.length && answers.every((a) => a.outcome === "didNotRace")) {
