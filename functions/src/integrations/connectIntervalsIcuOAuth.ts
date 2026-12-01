@@ -13,7 +13,7 @@ interface TokenResponse {
   athlete: { id: string; name?: string };
 }
 
-export const connectIntervalsIcuOAuth = onCall<Input>(async (request) => {
+export const connectIntervalsIcuOAuth = onCall<Input>({ secrets: ["INTERVALS_ICU_CLIENT_SECRET"] }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
   const uid = request.auth.uid;
   const { code } = request.data;
