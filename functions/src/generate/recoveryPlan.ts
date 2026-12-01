@@ -60,11 +60,6 @@ async function recoveryAfter(
   return { event, days };
 }
 
-/**
- * The first Recover & Reset build after a target event: its base length set
- * by the event's load, then adjusted by the debrief answers in scope. Null
- * when no event needs one, or when the answers leave none of it from today on.
- */
 export async function planRecovery(
   db: Firestore,
   scope: DebriefScope,
@@ -75,17 +70,20 @@ export async function planRecovery(
 ): Promise<FirstRecovery | null> {
   const passed = passedEventToRecoverFrom(roadmap, events, today);
   if (!passed) return null;
-  const { event, days: baseDays } = await recoveryAfter(db, scope.uid, passed, events, today);
-  if (baseDays <= 0) return null;
   const key = eventKey(passed);
+  const [{ event, days: baseDays }, answers] = await Promise.all([
+    recoveryAfter(db, scope.uid, passed, events, today),
+    debriefAnswers(db, scope, key),
+  ]);
+  if (!answers) return { event, days: baseDays, record: null };
+  if (baseDays <= 0) return null;
   const lastDay = lastEventDay(event);
-  const answers = await debriefAnswers(db, scope, key);
-  const recovery = firstRecovery({ lastDay, baseDays, answers: answers ?? [], today, events: events ?? [], programId });
+  const recovery = firstRecovery({ lastDay, baseDays, answers, today, events: events ?? [], programId });
   if (!recovery) return null;
   return {
     event,
     days: daysBetween(lastDay, recovery.appliedEnd),
-    record: answers ? recoveryRecordWrite(db, scope, { key, name: event.name, date: event.date, endDate: event.endDate ?? null }, recovery) : null,
+    record: recoveryRecordWrite(db, scope, { key, name: event.name, date: event.date, endDate: event.endDate ?? null }, recovery),
   };
 }
 
