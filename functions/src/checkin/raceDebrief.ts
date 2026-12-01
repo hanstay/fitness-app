@@ -534,6 +534,7 @@ export const generateRaceDebrief = onCall({ secrets: ["ANTHROPIC_API_KEY"], time
   await db.runTransaction(async (tx) => {
     const current = await tx.get(ref);
     const old = current.get("debrief");
+    if (old?.answersHash === doc.answersHash) return;
     const previous = (current.get("previousDebriefs") ?? []) as unknown[];
     tx.update(ref, {
       debrief,
