@@ -122,7 +122,6 @@ export function withRecoveryEnd<T extends RoadmapPhaseForDecision>(roadmap: T[],
   return roadmap.map((p, i) => (i === index ? { ...p, ...phaseDates(p.startDate as string, end) } : p));
 }
 
-/** The first event still ahead that starts after the race's last day. */
 export function nextEventAfter<T extends DatedEvent>(events: T[] | null | undefined, lastDay: string, today: string): T | null {
   const startOf = (e: DatedEvent) => (e.date ?? lastDayOf(e)) as string;
   return (events ?? [])

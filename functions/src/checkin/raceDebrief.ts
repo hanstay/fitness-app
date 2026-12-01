@@ -158,7 +158,6 @@ async function findEvent(db: Firestore, plan: Plan, debriefs: DocumentData[]): P
   });
 }
 
-/** The event `key` names: the one the athlete is coming back from, or one they have a debrief for. */
 async function resolveEvent(db: Firestore, plan: Plan, key: string): Promise<AfterRaceEvent> {
   const [found, stored] = await Promise.all([
     findEvent(db, plan, await listedDebriefs(db, plan.uid)),
@@ -441,7 +440,6 @@ async function leaderName(db: Firestore, plan: Plan): Promise<string> {
   return typeof name === "string" && name.trim() ? name.trim() : LEADER_FALLBACK;
 }
 
-/** Everything the after-race card shows. Read-only. */
 export const getAfterRace = onCall(async (request) => {
   const uid = signedIn(request);
   const { timeZone } = parse(afterRaceRequestSchema, request.data);
@@ -481,7 +479,6 @@ export const getAfterRace = onCall(async (request) => {
   };
 });
 
-/** Saves the answers (or a skip), then fits the recovery phase to them. */
 export const saveRaceDebrief = onCall(async (request) => {
   const uid = signedIn(request);
   const input = parse(saveRaceDebriefInputSchema, request.data);
@@ -495,7 +492,6 @@ export const saveRaceDebrief = onCall(async (request) => {
   return { status: saved.status, recoveryEnd, needsDebrief: saved.needsDebrief };
 });
 
-/** The model's debrief for the saved answers, written once per set of answers. */
 export const generateRaceDebrief = onCall({ secrets: ["ANTHROPIC_API_KEY"], timeoutSeconds: 120 }, async (request) => {
   const uid = signedIn(request);
   const input = parse(raceDebriefRequestSchema, request.data);
@@ -560,7 +556,6 @@ function withNewEvent(events: DatedEvent[], added: DatedEvent | null, today: str
   return [...events, added];
 }
 
-/** Records the next goal, adding its event to the profile's or group's events, and returns the events after it. */
 async function recordNextGoal(db: Firestore, plan: Plan, event: AfterRaceEvent, input: NextGoalInput): Promise<DatedEvent[]> {
   const added = input.choice === "event" ? storedEvent(input.event) : null;
   return db.runTransaction(async (tx) => {
@@ -596,7 +591,6 @@ async function recordNextGoal(db: Firestore, plan: Plan, event: AfterRaceEvent, 
   });
 }
 
-/** The athlete's (or group leader's) next goal: an event to add, or none for now. */
 export const setNextGoal = onCall(async (request) => {
   const uid = signedIn(request);
   const input = parse(nextGoalInputSchema, request.data);
