@@ -5,8 +5,8 @@ import {
 import { programSchema } from "../src/lib/schemas";
 
 describe("recoveryLengthDays", () => {
-  it("uses the event's load over CTL: load 82, CTL 12 is 7 days", () => {
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12 })).toBe(7);
+  it("uses the event's load over CTL: load 90, CTL 13 is 7 days", () => {
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13 })).toBe(7);
   });
 
   it("clamps to 3-21 days", () => {
@@ -15,9 +15,9 @@ describe("recoveryLengthDays", () => {
   });
 
   it("ends before the lead-up to a next event", () => {
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, daysToNextEvent: 60 })).toBe(7);
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, daysToNextEvent: 20 })).toBe(5);
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, daysToNextEvent: 10 })).toBe(0);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 60 })).toBe(7);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 20 })).toBe(5);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 10 })).toBe(0);
   });
 });
 
@@ -37,8 +37,8 @@ describe("recoveryLengthDays duration fallback", () => {
     ["a multi-day event", { multiDay: true }, 21],
     ["a multi-day event with a short duration", { multiDay: true, durationMinutes: 20 }, 21],
     ["no load, CTL or duration", {}, 7],
-    ["load with CTL 0 and no duration", { eventLoad: 82, ctl: 0 }, 7],
-    ["load with CTL 0 and a 120-minute duration", { eventLoad: 82, ctl: 0, durationMinutes: 120 }, 10],
+    ["load with CTL 0 and no duration", { eventLoad: 90, ctl: 0 }, 7],
+    ["load with CTL 0 and a 120-minute duration", { eventLoad: 90, ctl: 0, durationMinutes: 120 }, 10],
     ["CTL with no load and no duration", { ctl: 12 }, 7],
     ["CTL with no load and a 240-minute duration", { ctl: 12, eventLoad: null, durationMinutes: 240 }, 14],
     ["load 0 with CTL and a 20-minute duration", { eventLoad: 0, ctl: 12, durationMinutes: 20 }, 3],
@@ -63,7 +63,7 @@ describe("recoveryLengthDays clamp", () => {
     [15, 0],
     [18, 3],
   ])("caps recovery to end 15 days before a next event %i days out: %i days", (daysToNextEvent, days) => {
-    expect(recoveryLengthDays({ eventLoad: 82, ctl: 12, daysToNextEvent })).toBe(days);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent })).toBe(days);
   });
 });
 
@@ -79,19 +79,19 @@ describe("recoveryLengthInput", () => {
   it("uses elapsed time over moving time, so standing time at stations counts", () => {
     const input = recoveryLengthInput({
       event: { name: "Hyrox", date: "2026-11-22" },
-      activity: { date: "2026-11-22", duration_s: 4274, elapsed_s: 5733, training_load: null },
+      activity: { date: "2026-11-22", duration_s: 4500, elapsed_s: 6000, training_load: null },
     });
-    expect(input.durationMinutes).toBeCloseTo(95.55, 2);
+    expect(input.durationMinutes).toBeCloseTo(100, 2);
     expect(recoveryLengthDays(input)).toBe(10);
-    expect(recoveryLengthDays({ durationMinutes: 4274 / 60 })).toBe(7);
+    expect(recoveryLengthDays({ durationMinutes: 4500 / 60 })).toBe(7);
   });
 
   it("falls back to moving time for activities stored without elapsed time", () => {
     const input = recoveryLengthInput({
       event: { name: "Race", date: "2026-11-22" },
-      activity: { date: "2026-11-22", duration_s: 4274, training_load: null },
+      activity: { date: "2026-11-22", duration_s: 4500, training_load: null },
     });
-    expect(input.durationMinutes).toBeCloseTo(71.23, 2);
+    expect(input.durationMinutes).toBeCloseTo(75, 2);
     expect(recoveryLengthDays(input)).toBe(7);
   });
 
@@ -110,12 +110,12 @@ describe("eventActivity", () => {
   const race = { name: "Race", date: "2026-11-22" };
   const activities = [
     { date: "2026-11-22", training_load: 20, duration_s: 900 },
-    { date: "2026-11-22", training_load: 82, duration_s: 4000 },
+    { date: "2026-11-22", training_load: 90, duration_s: 4000 },
     { date: "2026-11-21", training_load: 200, duration_s: 9000 },
   ];
 
   it("picks the highest-load activity on the event's date", () => {
-    expect(eventActivity(activities, race)?.training_load).toBe(82);
+    expect(eventActivity(activities, race)?.training_load).toBe(90);
   });
 
   it("picks the longest when loads are missing", () => {
@@ -126,9 +126,9 @@ describe("eventActivity", () => {
   it("measures the longest by elapsed time when it is stored", () => {
     const noLoads = [
       { date: "2026-11-22", duration_s: 4500, elapsed_s: 4600 },
-      { date: "2026-11-22", duration_s: 4274, elapsed_s: 5733 },
+      { date: "2026-11-22", duration_s: 4500, elapsed_s: 6000 },
     ];
-    expect(eventActivity(noLoads, race)?.elapsed_s).toBe(5733);
+    expect(eventActivity(noLoads, race)?.elapsed_s).toBe(6000);
   });
 
   it("is null with no activity that day", () => {

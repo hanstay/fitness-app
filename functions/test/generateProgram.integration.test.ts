@@ -191,8 +191,8 @@ describe("phase transitions", () => {
   it("after a passed event, builds Recover & Reset in code from the event's load and CTL", async () => {
     const race = { name: "Hyrox Singapore", date: iso(-3) };
     await seedUser("r1", { events: [race], fixed_sessions: [{ day: "Tuesday", activity: "Hyrox class" }] });
-    await db.doc("users/r1/state/summary").set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
-    await db.doc("users/r1/activities/a1").set({ date: race.date, type: "Run", training_load: 82, duration_s: 5400 });
+    await db.doc("users/r1/state/summary").set({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc("users/r1/activities/a1").set({ date: race.date, type: "Run", training_load: 90, duration_s: 5400 });
     await db.doc("users/r1/activities/a2").set({ date: race.date, type: "Walk", training_load: 5, duration_s: 900 });
     await db.doc("users/r1/feedbackNotes/n1").set({ tags: ["too_hard"], text: "Sore", status: "pending", createdAt: FieldValue.serverTimestamp() });
     const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
@@ -220,8 +220,8 @@ describe("phase transitions", () => {
     const race = { name: "Hyrox Singapore", date: iso(-3) };
     const events = nextEvent ? [race, nextEvent] : [race];
     await seedUser(uid, { events });
-    await db.doc(`users/${uid}/state/summary`).set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
-    await db.doc(`users/${uid}/activities/a1`).set({ date: race.date, type: "Run", training_load: 82, duration_s: 5400 });
+    await db.doc(`users/${uid}/state/summary`).set({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc(`users/${uid}/activities/a1`).set({ date: race.date, type: "Run", training_load: 90, duration_s: 5400 });
     const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
     await seedProgram(uid, { roadmap, currentPhaseIndex: 1, profileSnapshot: baseAthlete({ events }) });
   }

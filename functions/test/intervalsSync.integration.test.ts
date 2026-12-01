@@ -44,9 +44,9 @@ describe("syncIntervalsActivitiesForUser", () => {
   });
 
   it("stores elapsed time next to moving time", async () => {
-    activities = [{ ...activity(1), moving_time: 4274, elapsed_time: 5733 }, activity(2)];
+    activities = [{ ...activity(1), moving_time: 4500, elapsed_time: 6000 }, activity(2)];
     await syncIntervalsActivitiesForUser(UID, "token");
-    expect((await db.doc(`users/${UID}/activities/1`).get()).data()).toMatchObject({ duration_s: 4274, elapsed_s: 5733 });
+    expect((await db.doc(`users/${UID}/activities/1`).get()).data()).toMatchObject({ duration_s: 4500, elapsed_s: 6000 });
     expect((await db.doc(`users/${UID}/activities/2`).get()).data()).toMatchObject({ duration_s: null, elapsed_s: null });
   });
 

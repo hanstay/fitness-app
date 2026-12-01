@@ -28,26 +28,26 @@ describe("computeWeeksOut", () => {
 describe("reconcileEvents", () => {
   const today = new Date("2026-08-24T00:00:00Z");
   const llmEvents = [
-    { name: "Hyrox Men's Doubles", date: "2026-11-29", weeksOut: "~42 weeks", goal: "Complete doubles race with strong running splits." },
+    { name: "City Doubles Race", date: "2026-11-29", weeksOut: "~42 weeks", goal: "Complete doubles race with strong running splits." },
     { name: "Vietnam Trail Marathon", date: "2027-01-16", weeksOut: "~48 weeks", goal: "Finish the half-marathon distance." },
     { name: "30km Birthday Run", date: "2026-12-30", weeksOut: "~44 weeks", goal: "Build aerobic base for 30km." },
   ];
 
   it("keeps only the group's stated events when the group has stated any", () => {
-    const groupEvents = [{ name: "Hyrox Men's Doubles", date: "2026-11-29" }];
+    const groupEvents = [{ name: "City Doubles Race", date: "2026-11-29" }];
     const result = reconcileEvents(llmEvents, groupEvents, today);
     expect(result).toHaveLength(1);
-    expect(result[0].name).toBe("Hyrox Men's Doubles");
+    expect(result[0].name).toBe("City Doubles Race");
   });
 
   it("recomputes weeksOut for the kept event instead of trusting the model's", () => {
-    const groupEvents = [{ name: "Hyrox Men's Doubles", date: "2026-11-29" }];
+    const groupEvents = [{ name: "City Doubles Race", date: "2026-11-29" }];
     const result = reconcileEvents(llmEvents, groupEvents, today);
     expect(result[0].weeksOut).toBe("~14 weeks");
   });
 
   it("matches by name case-insensitively to reuse the model's goal text", () => {
-    const groupEvents = [{ name: "hyrox men's doubles", date: "2026-11-29" }];
+    const groupEvents = [{ name: "city doubles race", date: "2026-11-29" }];
     const result = reconcileEvents(llmEvents, groupEvents, today);
     expect(result[0].goal).toBe("Complete doubles race with strong running splits.");
   });
@@ -61,10 +61,10 @@ describe("reconcileEvents", () => {
   it("preserves the group's event order, not the model's", () => {
     const groupEvents = [
       { name: "30km Birthday Run", date: "2026-12-30" },
-      { name: "Hyrox Men's Doubles", date: "2026-11-29" },
+      { name: "City Doubles Race", date: "2026-11-29" },
     ];
     const result = reconcileEvents(llmEvents, groupEvents, today);
-    expect(result.map((e) => e.name)).toEqual(["30km Birthday Run", "Hyrox Men's Doubles"]);
+    expect(result.map((e) => e.name)).toEqual(["30km Birthday Run", "City Doubles Race"]);
   });
 
   it("when the group stated no events, keeps the model's own list but still recomputes weeksOut", () => {

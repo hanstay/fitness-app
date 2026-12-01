@@ -97,14 +97,14 @@ describe("group generation", () => {
   });
 
   it("scenario 2: group's stated events win over an extra event the model proposes", async () => {
-    await seedGroup("g2", ["a", "b"], { events: [{ name: "Hyrox Men's Doubles", date: "2026-11-29" }] });
+    await seedGroup("g2", ["a", "b"], { events: [{ name: "City Doubles Race", date: "2026-11-29" }] });
     await seedMember("a", "a", "g2");
     await seedMember("b", "b", "g2");
 
     mockExtractStructuredJson.mockImplementationOnce(async () => ({
       ...(FIXTURES.record_group_program as Record<string, unknown>),
       events: [
-        { name: "Hyrox Men's Doubles", date: "2026-11-29", weeksOut: "~9999 weeks", goal: "Race well." },
+        { name: "City Doubles Race", date: "2026-11-29", weeksOut: "~9999 weeks", goal: "Race well." },
         { name: "A Race The Group Never Stated", date: "2027-01-01", weeksOut: "~20 weeks", goal: "Also do this one." },
       ],
     }));
@@ -114,7 +114,7 @@ describe("group generation", () => {
     const activeSnap = await db.collection("groups/g2/programs").where("status", "==", "active").get();
     const events = activeSnap.docs[0].data().events;
     expect(events).toHaveLength(1);
-    expect(events[0].name).toBe("Hyrox Men's Doubles");
+    expect(events[0].name).toBe("City Doubles Race");
     // weeksOut recomputed in code, not the model's "~9999 weeks".
     expect(events[0].weeksOut).not.toBe("~9999 weeks");
   });
@@ -316,8 +316,8 @@ describe("group generation", () => {
     await seedGroup("g21", ["a", "b"], { events: [{ name: "Race", date: "2026-09-12" }] });
     await seedMember("a", "a", "g21");
     await seedMember("b", "b", "g21");
-    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
-    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 90, duration_s: 5400 });
     const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
     const peak = { ...fixture.roadmap[0], phase: "Peak", startDate: "2026-08-20", endDate: "2026-09-12" };
     mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
