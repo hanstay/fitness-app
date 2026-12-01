@@ -7,12 +7,18 @@ import {
   recoveryLengthInput,
 } from "../lib/recovery";
 import { EasyDaysPlan, EasyWindow, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
+import { eventKey, firstRecovery } from "../lib/afterRace";
+import { DebriefScope, RecordWrite, debriefAnswers, recoveryRecordWrite } from "./afterRaceInputs";
 
 type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
 
 export interface PlannedRecovery {
   event: RecoveryEvent;
   days: number;
+}
+
+export interface FirstRecovery extends PlannedRecovery {
+  record: RecordWrite | null;
 }
 
 function nextEventDateFrom(events: PlanEvent[] | null | undefined, today: string): string | null {
@@ -56,13 +62,29 @@ async function recoveryAfter(
 
 export async function planRecovery(
   db: Firestore,
-  uid: string,
+  scope: DebriefScope,
   roadmap: RoadmapPhaseForDecision[] | null | undefined,
   events: PlanEvent[] | null | undefined,
-  today: string
-): Promise<PlannedRecovery | null> {
+  today: string,
+  programId: string
+): Promise<FirstRecovery | null> {
   const passed = passedEventToRecoverFrom(roadmap, events, today);
-  return passed ? recoveryAfter(db, uid, passed, events, today) : null;
+  if (!passed) return null;
+  const key = eventKey(passed);
+  const [{ event, days: baseDays }, answers] = await Promise.all([
+    recoveryAfter(db, scope.uid, passed, events, today),
+    debriefAnswers(db, scope, key),
+  ]);
+  if (!answers) return { event, days: baseDays, record: null };
+  if (baseDays <= 0) return null;
+  const lastDay = lastEventDay(event);
+  const recovery = firstRecovery({ lastDay, baseDays, answers, today, events: events ?? [], programId });
+  if (!recovery) return null;
+  return {
+    event,
+    days: daysBetween(lastDay, recovery.appliedEnd),
+    record: recoveryRecordWrite(db, scope, { key, name: event.name, date: event.date, endDate: event.endDate ?? null }, recovery),
+  };
 }
 
 export function recoveryForDecision(recovery: PlannedRecovery | null): { lastEventDay: string; days: number } | null {

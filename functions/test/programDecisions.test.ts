@@ -454,3 +454,17 @@ describe("structuralChanged for an event's end date and finish time", () => {
     expect(structuralChanged(withEvents([{ ...race, endDate: "2026-12-01" }]), withEvents([race]), today)).toBe(true);
   });
 });
+
+describe("Move to the next phase now during the final Recover & Reset", () => {
+  it("redesigns on a structural change instead of keeping the recovery week", () => {
+    const roadmap = [
+      { phase: "Taper", startDate: "2026-11-15", endDate: "2026-11-29" },
+      { phase: "Recover & Reset", startDate: "2026-11-30", endDate: "2026-12-06" },
+    ];
+    const d = decideRegen({
+      hasActiveProgram: true, structuralChange: true, force: true, weekReadable: true, now: new Date("2026-12-03T04:00:00Z"),
+      state: { roadmap, currentPhaseIndex: 1, blockStartedAtMs: Date.parse("2026-11-30T00:00:00Z") },
+    });
+    expect(d.mode).toBe("full");
+  });
+});
