@@ -166,7 +166,7 @@ async function renderRead({ event, past }, failures = 0) {
     const { data } = await httpsCallable(functions, "generateRaceDebrief", { timeout: GENERATE_TIMEOUT_MS })({ eventKey: event.key, timeZone: timeZone() });
     body.innerHTML = `<section>
       <h2><span class="dot"></span>${esc(event.name)}</h2>
-      ${debriefSections(data).map((s) => `<div class="debrief-part"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></div>`).join("")}
+      ${debriefSections(data, { past }).map((s) => `<div class="debrief-part"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></div>`).join("")}
     </section>
     ${basedOnLine(data.basedOn) ? `<p class="muted small">${esc(basedOnLine(data.basedOn))}</p>` : ""}
     ${past ? "" : `<a class="skip-link" href="debrief.html?edit=1">Change your answers</a>`}
