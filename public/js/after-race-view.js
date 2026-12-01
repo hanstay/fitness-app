@@ -77,7 +77,7 @@ export function formatFinishTime(minutes) {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-/** Minutes from "1:36", "1:36:20" or "95"; null when blank, NaN when unreadable. */
+/** Minutes from "1:45", "1:45:20" or "95"; null when blank, NaN when unreadable. */
 export function parseFinishTime(text) {
   const t = String(text ?? "").trim();
   if (!t) return null;
@@ -97,7 +97,7 @@ export function debriefAnswers({ outcome, finishTime, heldBack, body, next }) {
   if (!outcome || !body || !next) return { ready: false };
   const fields = debriefFields(outcome);
   const finishTimeMinutes = fields.finishTime ? parseFinishTime(finishTime) : null;
-  if (Number.isNaN(finishTimeMinutes)) return { ready: false, error: "Write the time like 1:36 or 1:36:20." };
+  if (Number.isNaN(finishTimeMinutes)) return { ready: false, error: "Write the time like 1:45 or 1:45:20." };
   const text = fields.heldBack ? String(heldBack ?? "").trim().slice(0, HELD_BACK_MAX) : "";
   return { ready: true, answers: { outcome, finishTimeMinutes, heldBack: text || null, body, next } };
 }

@@ -50,9 +50,9 @@ function renderForm(view, { event, answers }) {
     </fieldset>
     <div class="field" id="finishField">
       <label for="finishTime">Finish time <span class="muted">(optional)</span></label>
-      <input class="input" id="finishTime" type="text" inputmode="text" autocomplete="off" placeholder="1:36"
+      <input class="input" id="finishTime" type="text" inputmode="text" autocomplete="off" placeholder="1:45"
         value="${esc(formatFinishTime(answers?.finishTimeMinutes) ?? "")}" aria-describedby="finishHint">
-      <p class="hint" id="finishHint">Hours and minutes, like 1:36.</p>
+      <p class="hint" id="finishHint">Hours and minutes, like 1:45.</p>
     </div>
     <div class="field" id="heldBackField">
       <label for="heldBack">Anything that held you back or felt hard? <span class="muted">(optional)</span></label>
