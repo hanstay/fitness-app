@@ -4,7 +4,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
-import { defaultFixtureResponse } from "./fixtures/llmFixtures";
+import { defaultFixtureResponse, FIXTURES } from "./fixtures/llmFixtures";
 import { runGenerateProgram } from "../src/generate/generateProgram";
 import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
 
@@ -106,6 +106,21 @@ describe("personal program generation", () => {
 
     expect(toolNamesCalled()).toEqual(expect.arrayContaining(["record_program_overview", "record_program_schedule"]));
   });
+
+  it("keeps only the athlete's stated events, on their stated dates, with the coach's goal text", async () => {
+    await seedUser("u4", { events: [{ name: "Spring 10k", date: "2027-04-03" }] });
+    const overview = FIXTURES.record_program_overview as { events: Array<Record<string, unknown>> };
+    const extra = { name: "Autumn half", date: "2027-09-01", weeksOut: "~40 weeks", goal: "Run a steady half." };
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_program_overview" ? { ...overview, events: [...overview.events, extra] } : defaultFixtureResponse(params));
+
+    await runGenerateProgram("u4");
+
+    const p = (await db.collection("users/u4/programs").where("status", "==", "active").get()).docs[0].data();
+    expect(p.events).toEqual([
+      { name: "Spring 10k", date: "2027-04-03", weeksOut: expect.any(String), goal: "Finish comfortably under 55 minutes." },
+    ]);
+  });
 });
 
 describe("phase transitions", () => {
@@ -171,6 +186,82 @@ describe("phase transitions", () => {
     expect(p.blockStartedAt.toMillis()).toBe(started.toMillis());
     expect(p.currentPhaseIndex).toBe(0);
     expect(p.roadmap).toEqual(datedRoadmap);
+  });
+
+  it("after a passed event, builds Recover & Reset in code from the event's load and CTL", async () => {
+    const race = { name: "Hyrox Singapore", date: iso(-3) };
+    await seedUser("r1", { events: [race], fixed_sessions: [{ day: "Tuesday", activity: "Hyrox class" }] });
+    await db.doc("users/r1/state/summary").set({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc("users/r1/activities/a1").set({ date: race.date, type: "Run", training_load: 90, duration_s: 5400 });
+    await db.doc("users/r1/activities/a2").set({ date: race.date, type: "Walk", training_load: 5, duration_s: 900 });
+    await db.doc("users/r1/feedbackNotes/n1").set({ tags: ["too_hard"], text: "Sore", status: "pending", createdAt: FieldValue.serverTimestamp() });
+    const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
+    const inputsReadAt = Timestamp.fromMillis(Date.now() - 6 * DAY);
+    await seedProgram("r1", { roadmap, currentPhaseIndex: 1, inputsReadAt, events: [{ ...race, weeksOut: "~2 weeks", goal: "Race well" }] });
+
+    const result = await runGenerateProgram("r1");
+
+    expect(toolNamesCalled()).toEqual([]);
+    const p = await activeProgram("r1");
+    expect(p.inputsReadAt.toMillis()).toBe(inputsReadAt.toMillis());
+    expect(p.currentPhaseIndex).toBe(2);
+    expect(p.roadmap[2]).toMatchObject({ phase: "Recover & Reset", startDate: iso(-2), endDate: iso(4) });
+    expect(p.events).toEqual([]);
+    expect(p.sessions.find((s: { day: string }) => s.day === "Tuesday").label).toBe("Hyrox class (easy)");
+    expect(result.changeSummary?.[0]).toContain("7 days of Recover & Reset");
+    expect((await db.doc("users/r1/feedbackNotes/n1").get()).get("status")).toBe("pending");
+
+    mockExtractStructuredJson.mockClear();
+    await runGenerateProgram("r1");
+    expect(toolNamesCalled()).toEqual(["record_program_update"]);
+  });
+
+  async function seedPassedRace(uid: string, nextEvent?: { name: string; date: string }) {
+    const race = { name: "Hyrox Singapore", date: iso(-3) };
+    const events = nextEvent ? [race, nextEvent] : [race];
+    await seedUser(uid, { events });
+    await db.doc(`users/${uid}/state/summary`).set({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: iso(-1) } }, { merge: true });
+    await db.doc(`users/${uid}/activities/a1`).set({ date: race.date, type: "Run", training_load: 90, duration_s: 5400 });
+    const roadmap = [phase("Build", -40, -18), phase("Taper & Peak", -17, -3)];
+    await seedProgram(uid, { roadmap, currentPhaseIndex: 1, profileSnapshot: baseAthlete({ events }) });
+  }
+
+  it("ends recovery 15 days before a next event 18 days after the race: 3 days instead of 7", async () => {
+    const nextRace = { name: "Spring 10k", date: iso(15) };
+    await seedPassedRace("r3", nextRace);
+
+    const result = await runGenerateProgram("r3");
+
+    expect(toolNamesCalled()).toEqual([]);
+    const p = await activeProgram("r3");
+    expect(p.roadmap[2]).toMatchObject({ phase: "Recover & Reset", startDate: iso(-2), endDate: iso(0) });
+    expect(p.events.map((e: { name: string }) => e.name)).toEqual(["Spring 10k"]);
+    expect(result.changeSummary?.[0]).toContain("3 days of Recover & Reset");
+  });
+
+  it("'move to the next phase' after a passed event plans the next block with the coach instead of recovering", async () => {
+    await seedPassedRace("r4");
+
+    await runGenerateProgram("r4", { force: true });
+
+    expect(toolNamesCalled()).toEqual(expect.arrayContaining(["record_program_overview", "record_program_schedule"]));
+    const p = await activeProgram("r4");
+    expect(p.roadmap.map((r: { phase: string }) => r.phase)).not.toContain("Recover & Reset");
+  });
+
+  it("once recovery is over with no upcoming event, plans a general-fitness block and keeps the past event as history", async () => {
+    const race = { name: "Hyrox Singapore", date: iso(-12) };
+    await seedUser("r2", { events: [race], goal: "Go sub-90 at Hyrox Singapore" });
+    const roadmap = [phase("Taper & Peak", -30, -12), { ...phase("Recover & Reset", -11, -1) }];
+    await seedProgram("r2", { roadmap, currentPhaseIndex: 1, profileSnapshot: baseAthlete({ events: [race], goal: "Go sub-90 at Hyrox Singapore" }) });
+
+    await runGenerateProgram("r2");
+
+    const overview = mockExtractStructuredJson.mock.calls.find((c) => c[0].toolName === "record_program_overview")![0];
+    expect(overview.userText).toContain(`Target events:\nnone listed\nPast events`);
+    expect(overview.userText).toContain("The goal text mentions Hyrox Singapore, which is already done.");
+    expect(overview.userText).toContain("4-week general-fitness block");
+    expect((await activeProgram("r2")).events.map((e: { name: string }) => e.name)).not.toContain("Hyrox Singapore");
   });
 
   it("an older undated plan updated weekly still moves to its next phase after 6 weeks", async () => {

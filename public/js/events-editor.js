@@ -3,24 +3,69 @@
 // generateProgram prompt and program.html read from athlete.events. Kept
 // framework-free (plain DOM) to match the rest of the app.
 
-function eventRow(name = "", date = "") {
+export function localToday(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export function isPastEvent(event, today = localToday()) {
+  const lastDay = event?.endDate ?? event?.date;
+  return !!lastDay && lastDay < today;
+}
+
+export function splitEvents(events, today = localToday()) {
+  const all = events || [];
+  return { upcoming: all.filter((e) => !isPastEvent(e, today)), past: all.filter((e) => isPastEvent(e, today)) };
+}
+
+export const PAST_EVENT_TAG = `<span class="pill past">Past event</span>`;
+
+const KEPT_FIELDS = ["endDate", "finishTimeMinutes"];
+const DAY_MS = 86400000;
+const dayNumber = (isoDate) => Date.parse(`${isoDate}T00:00:00Z`) / DAY_MS;
+
+export function shiftEndDate(endDate, fromDate, toDate) {
+  if (!endDate || !fromDate || !toDate) return null;
+  const shifted = dayNumber(endDate) + dayNumber(toDate) - dayNumber(fromDate);
+  return Number.isFinite(shifted) ? new Date(shifted * DAY_MS).toISOString().slice(0, 10) : null;
+}
+
+function eventRow(event = {}) {
   const row = document.createElement("div");
   row.className = "event-row";
   row.style.cssText = "display:flex; gap:8px; align-items:center; margin-bottom:8px";
+  row.keptFields = Object.fromEntries(KEPT_FIELDS.filter((f) => event[f] != null).map((f) => [f, event[f]]));
 
   const nameInput = document.createElement("input");
   nameInput.className = "input event-name";
   nameInput.type = "text";
   nameInput.placeholder = "Event name (e.g. Hyrox London)";
   nameInput.maxLength = 120;
-  nameInput.value = name;
+  nameInput.value = event.name || "";
   nameInput.style.flex = "1";
 
   const dateInput = document.createElement("input");
   dateInput.className = "input event-date";
   dateInput.type = "date";
-  dateInput.value = date || "";
+  dateInput.value = event.date || "";
   dateInput.style.cssText = "flex:0 0 auto; width:auto";
+
+  const pastTag = document.createElement("span");
+  pastTag.className = "pill past";
+  pastTag.textContent = "Past event";
+  pastTag.style.flex = "0 0 auto";
+  const showPastTag = () => {
+    pastTag.style.display = isPastEvent({ ...row.keptFields, date: dateInput.value }) ? "" : "none";
+  };
+  let shownDate = dateInput.value;
+  dateInput.addEventListener("change", () => {
+    const endDate = shiftEndDate(row.keptFields.endDate, shownDate, dateInput.value);
+    if (endDate) row.keptFields.endDate = endDate;
+    else delete row.keptFields.endDate;
+    shownDate = dateInput.value;
+    showPastTag();
+  });
+  showPastTag();
 
   const removeBtn = document.createElement("button");
   removeBtn.className = "btn secondary event-remove";
@@ -30,16 +75,14 @@ function eventRow(name = "", date = "") {
   removeBtn.style.flex = "0 0 auto";
   removeBtn.addEventListener("click", () => row.remove());
 
-  row.append(nameInput, dateInput, removeBtn);
+  row.append(nameInput, dateInput, pastTag, removeBtn);
   return row;
 }
 
-/**
- * Renders the repeatable editor into `container`, seeded with `initialEvents`
- * (array of { name, date }). Starts with one blank row when there are none.
- */
+/** Starts with one blank row when there are no upcoming events. */
 export function renderEventsEditor(container, initialEvents = []) {
   container.innerHTML = "";
+  const { upcoming, past } = splitEvents(initialEvents);
 
   const list = document.createElement("div");
   list.className = "event-list";
@@ -52,21 +95,30 @@ export function renderEventsEditor(container, initialEvents = []) {
   addBtn.addEventListener("click", () => list.appendChild(eventRow()));
   container.appendChild(addBtn);
 
-  const events = initialEvents || [];
-  if (events.length === 0) {
-    list.appendChild(eventRow());
-  } else {
-    events.forEach((e) => list.appendChild(eventRow(e.name || "", e.date || "")));
+  if (upcoming.length === 0) list.appendChild(eventRow());
+  upcoming.forEach((e) => list.appendChild(eventRow(e)));
+
+  if (past.length) {
+    const label = document.createElement("p");
+    label.className = "hint";
+    label.style.margin = "16px 0 8px";
+    label.textContent = "Past events";
+    const pastList = document.createElement("div");
+    pastList.className = "event-list past-events";
+    past.forEach((e) => pastList.appendChild(eventRow(e)));
+    container.append(label, pastList);
   }
 }
 
-/** Reads the rows back out as [{ name, date }], dropping any row with no name. */
+/** Drops any row with no name. */
 export function collectEvents(container) {
   const out = [];
   container.querySelectorAll(".event-row").forEach((row) => {
     const name = row.querySelector(".event-name").value.trim().slice(0, 120);
     const date = row.querySelector(".event-date").value || null; // YYYY-MM-DD
-    if (name) out.push({ name, date });
+    const { endDate, ...kept } = row.keptFields;
+    const endStillFits = endDate && (!date || endDate >= date);
+    if (name) out.push({ name, date, ...kept, ...(endStillFits ? { endDate } : {}) });
   });
   return out;
 }

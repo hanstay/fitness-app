@@ -8,7 +8,7 @@ import { buildProgressionSummary } from "../lib/hevyCheckinSummary";
 
 // The check-in's "Update my plan" counts a schedule or goal change as new
 // information, decided as a personal plan's generation decides it.
-export { structuralChanged } from "../lib/programDecisions";
+export { structuralChanged } from "../lib/structuralChange";
 
 /**
  * Parse a Hevy CSV export entirely in the browser. Returns the sessions and

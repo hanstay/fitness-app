@@ -89,6 +89,7 @@ const currentStateJsonSchema = {
 const eventSchema = z.object({
   name: z.string(),
   date: z.string().nullable(),
+  endDate: z.string().nullable().optional(),
   weeksOut: z.string().nullable(),
   goal: z.string(),
 });
@@ -468,9 +469,25 @@ export const memberLayerJsonSchema = {
 // fields that don't exist on raw user input) and from any per-athlete
 // fixed-session shape, since these are what a group *leader* types into the
 // create form (public/js/events-editor.js / commitments-editor.js).
+const REAL_DATE_MESSAGE = "Use a real date.";
+
+const isoDateSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, REAL_DATE_MESSAGE)
+  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), REAL_DATE_MESSAGE);
+
+const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
+
 export const groupEventInputSchema = z.object({
   name: z.string().min(1).max(120),
-  date: z.string().nullable(),
+  date: isoDateSchema.nullable(),
+  endDate: isoDateSchema.nullable().optional(),
+  finishTimeMinutes: z.number()
+    .positive("Finish time should be more than zero.")
+    .max(MAX_FINISH_TIME_MINUTES, "Finish time looks too long.")
+    .nullable().optional(),
+}).refine((e) => !e.date || !e.endDate || e.endDate >= e.date, {
+  message: "The end date can't be before the start date.",
+  path: ["endDate"],
 });
 export type GroupEventInput = z.infer<typeof groupEventInputSchema>;
 

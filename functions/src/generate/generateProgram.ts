@@ -11,13 +11,16 @@ import {
   decideRegen, personalStructuralChange, inferBlockStart, roadmapForAdvance, buildContinuationText,
   normalizeRoadmap, AthleteProfileSnapshot, REBUILD_CHANGE_NOTE,
 } from "../lib/programDecisions";
+import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
+import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
+import { planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { mergeUpdatedWeek, normalizeWeek } from "../lib/programMerge";
 import { gatherGroundingData } from "./groundingData";
 import { runGenerateGroupProgram } from "./groupProgram";
 import { commitProgramGeneration } from "./settleGeneration";
 import {
   feedbackResponsesSchema, formatFeedbackBlock, settleNotes, withFeedbackResponses,
-  FeedbackResponses,
+  FeedbackResponses, ActiveNote,
 } from "../lib/planFeedback";
 import { SwapRecord, formatSwapsBlock, settleSwapsForUpdate, swapsStillInWeek } from "../lib/exerciseSwap";
 import { loadActiveNotes, settleNotesInTransaction } from "../feedback/notesForUpdate";
@@ -285,6 +288,15 @@ export const generateProgram = onCall({ secrets: ["ANTHROPIC_API_KEY"], timeoutS
   }
 });
 
+interface WrittenProgram {
+  program: ProgramOutput;
+  changeSummary?: string[];
+  notes: ActiveNote[];
+  feedbackResponses?: FeedbackResponses;
+  keptSwaps: SwapRecord[];
+  inputsReadAt?: Timestamp;
+}
+
 export interface GenerateProgramOptions {
   force?: boolean;
   timeZone?: string;
@@ -346,211 +358,246 @@ export async function runGenerateProgram(
   // "Day 1" — the incremental merge below needs the week by weekday, and a
   // week that can't be read that way is rebuilt instead.
   const existingWeek = activeProgram ? normalizeWeek(activeProgram) : null;
+  const today = localDate(new Date(), timeZone);
+  const recovery = activeProgram ? await planRecovery(db, uid, activeProgram.roadmap, athlete.events, today) : null;
   const decision = decideRegen({
     hasActiveProgram: activeProgram != null,
-    structuralChange: activeProgram != null && personalStructuralChange(athlete as AthleteProfileSnapshot, activeProgram),
+    structuralChange: activeProgram != null && personalStructuralChange(athlete as AthleteProfileSnapshot, activeProgram, today),
     state: { roadmap: activeProgram?.roadmap, currentPhaseIndex: activeProgram?.currentPhaseIndex, blockStartedAtMs },
     force: opts?.force === true,
     weekReadable: existingWeek != null,
+    recovery: recoveryForDecision(recovery),
     timeZone,
   });
-  const today = localDate(new Date(), timeZone);
-
-  // Data stored after this wasn't read, so it's still new to the check-in
-  // even though the program commits later (see public/js/plan-update-readiness.js).
-  const inputsReadAt = Timestamp.now();
-  const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
-    await gatherGroundingData(db, uid, activeProgram
-      ? { ...activeProgram, createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null }
-      : null, today, timeZone);
-
-  const liftLines = (athlete.current_lifts || [])
-    .map((l: { exercise: string; weight_kg: number | null; reps: number | null; date?: string }) =>
-      `- ${l.exercise}: ${l.weight_kg ?? "?"}kg × ${l.reps ?? "?"}${l.date ? ` (${l.date})` : ""}`)
-    .join("\n") || "none logged yet";
-
-  const eventLines = (athlete.events || [])
-    .map((e: { name: string; date?: string }) => `- ${e.name}${e.date ? ` on ${e.date}` : ""}`)
-    .join("\n") || "none listed";
-
-  const fixedSessionLines = (athlete.fixed_sessions || [])
-    .map((s: { day: string; activity: string }) => `- ${s.day}: ${s.activity}`)
-    .join("\n") || "none";
-
-  const phaseSignal = computePhaseSignal(athlete.events || [], wellness, today);
-
-  // Where the athlete is in their existing plan: for "advance", the fixed
-  // roadmap and the phase to program; for a redesign, where to continue from.
-  const continuationText = decision.mode !== "incremental" && activeProgram
-    ? buildContinuationText({
-        mode: decision.mode,
-        roadmap: activeProgram.roadmap,
-        targetIndex: decision.targetPhaseIndex ?? 0,
-        reason: decision.reason,
-      })
-    : "";
-
-  const profileText = [
-    `Today's date: ${today}`,
-    `Current phase signal: ${phaseSignal}`,
-    `Sex: ${athlete.sex ?? "unspecified"}`,
-    `Age: ${athlete.age ?? "unspecified"}`,
-    `Training experience: ${athlete.training_experience_years ?? "unspecified"} years`,
-    `Training days per week: ${athlete.training_days_per_week} — schedule EXACTLY this many training days; the fixed sessions below count toward it; mark every remaining weekday as Rest`,
-    `Session length: ${athlete.session_length_minutes} minutes`,
-    `Preferred split: ${athlete.preferred_split || "no preference"}`,
-    ``,
-    `Fixed weekly sessions — already committed and part of the ${athlete.training_days_per_week} training days above (e.g. group classes):`,
-    fixedSessionLines,
-    ``,
-    `Equipment: ${(athlete.equipment || []).join(", ") || "assume standard commercial gym + functional kit"}`,
-    `Goal: ${athlete.goal || "general fitness"}`,
-    `Injuries/constraints: ${athlete.injuries_constraints || "none reported"}`,
-    ``,
-    `Target events:`,
-    eventLines,
-    ``,
-    freshnessBlock,
-    ``,
-    `Training load (from intervals.icu): ${
-      wellness ? `CTL ${wellness.ctl}, ATL ${wellness.atl}, TSB ${wellness.tsb} (as of ${wellness.asOf})` : "not connected"
-    }`,
-    `Recent activities (intervals.icu, most recent first):`,
-    activitySummary,
-    ``,
-    // With a Hevy log the actual sets are below; the profile's current_lifts
-    // (one set per exercise, often a back-off set) would only add noise.
-    ...(hasHevyLog ? [] : [`Current lifts (from profile):`, liftLines, ``]),
-    trainingLogBlock,
-    ``,
-    prescriptionBlock,
-    ``,
-    `Athlete's Hevy exercise names (most used first — reuse these names exactly):`,
-    exerciseVocabulary,
-    ``,
-    `Current macro targets: ${
-      currentTargets ? `${currentTargets.target_calories} kcal, ${currentTargets.protein_g}P/${currentTargets.carbs_g}C/${currentTargets.fat_g}F` : "not calculated"
-    }`,
-    ...(continuationText ? [``, continuationText] : []),
-  ].join("\n");
-
-  // What the athlete told us since (check-in notes, and swaps made on the
-  // Program page). Both go to the call that writes the week. A weekly update
-  // first puts back the swaps that have run their course (see
-  // settleSwapsForUpdate); a rebuilt week is asked to keep the rest; a new
-  // phase or a redesign starts a fresh week, so its swaps end there.
-  const notes = await loadActiveNotes(db, uid);
-  const workingAround = new Set(notes.filter((n) => n.status !== "resolved").map((n) => n.id));
-  const resolvedNotes = new Set(notes.filter((n) => n.status === "resolved").map((n) => n.id));
+  const todayStart = new Date(`${today}T00:00:00Z`);
   const storedSwaps: SwapRecord[] = Array.isArray(activeProgram?.swaps) ? activeProgram.swaps : [];
-  const settledSwaps = existingWeek && (decision.mode === "incremental" || decision.mode === "rebuild")
-    ? settleSwapsForUpdate(existingWeek.sessions, storedSwaps, workingAround)
-    : { sessions: existingWeek?.sessions ?? [], kept: [] as SwapRecord[] };
-  // A swap made for pain that's now better isn't one to insist on.
-  const feedbackText = [
-    formatFeedbackBlock(notes),
-    formatSwapsBlock(settledSwaps.kept.filter((s) => !(s.noteId && resolvedNotes.has(s.noteId)))),
-  ].filter(Boolean).join("\n\n");
-  // With notes, the call that writes the week also answers each one.
-  const withFeedback = (system: string, jsonSchema: Record<string, unknown>) =>
-    withFeedbackResponses(system, jsonSchema, notes.length > 0);
 
-  let mergedProgram: ProgramOutput;
-  let changeSummary: string[] | undefined;
-  let feedbackResponses: FeedbackResponses | undefined;
-
-  if (decision.mode !== "incremental") {
-    const [overview, schedule] = await Promise.all([
-      extractStructuredJson({
-        system: OVERVIEW_SYSTEM_PROMPT,
-        userText: `Athlete profile:\n${profileText}\n\nGenerate the goal/periodization half of their program.`,
-        toolName: "record_program_overview",
-        toolDescription: "Record the goal/periodization half of the generated training program.",
-        inputSchema: programOverviewJsonSchema,
-        validator: programOverviewSchema,
-        maxTokens: 3000,
+  const recoveryWrittenProgram = (): WrittenProgram => {
+    const { event, days } = recovery!;
+    return {
+      program: recoveryProgram({
+        event,
+        days,
+        previousRoadmap: activeProgram!.roadmap,
+        events: reconcileEvents(activeProgram!.events ?? [], upcomingEvents(athlete.events, today), todayStart),
+        schedule: {
+          daysPerWeek: athlete.training_days_per_week,
+          sessionLengthMinutes: athlete.session_length_minutes,
+          fixedSessions: athlete.fixed_sessions,
+        },
       }),
-      extractStructuredJson({
-        ...withFeedback(SCHEDULE_SYSTEM_PROMPT, programScheduleJsonSchema),
-        userText: `Athlete profile:\n${profileText}${feedbackText ? `\n\n${feedbackText}` : ""}\n\nGenerate the concrete current-week half of their program.`,
-        toolName: "record_program_schedule",
-        toolDescription: "Record the concrete current-week half of the generated training program.",
-        validator: scheduleWithFeedbackSchema,
-        maxTokens: 7000,
-      }),
-    ]);
-
-    const { feedbackResponses: answered, ...week } = schedule;
-    feedbackResponses = answered;
-    const candidate = { ...overview, ...week };
-    if (decision.mode === "advance") {
-      // Moving to the next phase keeps the athlete's periodization: the
-      // roadmap is carried over (only re-dated if they moved on early), not
-      // whatever the model wrote for it.
-      const from = activeProgram!.roadmap[decision.fromPhaseIndex!];
-      const to = activeProgram!.roadmap[decision.targetPhaseIndex!];
-      candidate.roadmap = roadmapForAdvance(normalizeRoadmap(activeProgram!.roadmap), decision.targetPhaseIndex!, today);
-      changeSummary = [
-        `Moved to the next phase of your plan: ${from?.phase ?? "previous phase"} → ${to?.phase ?? "next phase"}.`,
-        ...(overview.currentState?.highlights ?? []),
-      ];
-    } else if (decision.mode === "rebuild") {
-      candidate.roadmap = normalizeRoadmap(activeProgram!.roadmap);
-      changeSummary = [REBUILD_CHANGE_NOTE, ...(overview.currentState?.highlights ?? [])];
-    }
-    const parsed = programSchema.safeParse(candidate);
-    if (!parsed.success) {
-      throw new Error(`Merged program failed validation: ${parsed.error.message}`);
-    }
-    mergedProgram = parsed.data;
-  } else {
-    const update = await extractStructuredJson({
-      ...withFeedback(INCREMENTAL_SYSTEM_PROMPT, programUpdateJsonSchema),
-      userText: [
-        `Athlete profile:\n${profileText}`,
-        ``,
-        `Existing current week (adjust this, don't replace the surrounding plan):`,
-        `weeklyStructure: ${JSON.stringify(existingWeek!.weeklyStructure)}`,
-        `sessions: ${JSON.stringify(settledSwaps.sessions)}`,
-        ...(feedbackText ? [``, feedbackText] : []),
-        ``,
-        `Generate the adjusted current week + changelog.`,
-      ].join("\n"),
-      toolName: "record_program_update",
-      toolDescription: "Record the adjusted current week of the athlete's program.",
-      validator: updateWithFeedbackSchema,
-      maxTokens: 7000,
-    });
-
-    changeSummary = update.changeSummary;
-    feedbackResponses = update.feedbackResponses;
-    const candidate = {
-      title: activeProgram!.title,
-      goalSummary: activeProgram!.goalSummary,
-      split: activeProgram!.split,
-      daysPerWeek: activeProgram!.daysPerWeek,
-      events: activeProgram!.events,
-      roadmap: normalizeRoadmap(activeProgram!.roadmap),
-      progressionRules: activeProgram!.progressionRules,
-      deloadGuidance: activeProgram!.deloadGuidance,
-      warmupNotes: activeProgram!.warmupNotes,
-      sportNotes: activeProgram!.sportNotes,
-      currentState: update.currentState,
-      weeklyStructure: update.weeklyStructure,
-      sessions: mergeUpdatedWeek(settledSwaps.sessions, update),
-      coachNotes: update.coachNotes,
-      nutritionNote: update.nutritionNote,
-      running: update.running,
+      changeSummary: recoveryChangeSummary(event.name, days),
+      notes: [],
+      keptSwaps: [],
+      inputsReadAt: activeProgram?.inputsReadAt,
     };
-    const parsed = programSchema.safeParse(candidate);
-    if (!parsed.success) {
-      throw new Error(`Merged incremental program failed validation: ${parsed.error.message}`);
-    }
-    mergedProgram = parsed.data;
-  }
+  };
 
-  const swaps = swapsStillInWeek(mergedProgram.sessions, settledSwaps.kept);
-  const { settlements, stored: answeredFeedback } = settleNotes(notes, feedbackResponses);
+  const coachWrittenProgram = async (): Promise<WrittenProgram> => {
+    const targetEvents = upcomingEvents(athlete.events, today);
+    const pastEventsText = formatPastEvents(pastEvents(athlete.events, today), athlete.goal);
+
+    // Data stored after this wasn't read, so it's still new to the check-in
+    // even though the program commits later (see public/js/plan-update-readiness.js).
+    const inputsReadAt = Timestamp.now();
+    const { wellness, currentTargets, freshnessBlock, activitySummary, trainingLogBlock, prescriptionBlock, exerciseVocabulary, hasHevyLog } =
+      await gatherGroundingData(db, uid, activeProgram
+        ? { ...activeProgram, createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null }
+        : null, today, timeZone);
+
+    const liftLines = (athlete.current_lifts || [])
+      .map((l: { exercise: string; weight_kg: number | null; reps: number | null; date?: string }) =>
+        `- ${l.exercise}: ${l.weight_kg ?? "?"}kg × ${l.reps ?? "?"}${l.date ? ` (${l.date})` : ""}`)
+      .join("\n") || "none logged yet";
+
+    const eventLines = targetEvents
+      .map((e) => `- ${e.name}${e.date ? ` on ${e.date}` : ""}`)
+      .join("\n") || "none listed";
+
+    const fixedSessionLines = (athlete.fixed_sessions || [])
+      .map((s: { day: string; activity: string }) => `- ${s.day}: ${s.activity}`)
+      .join("\n") || "none";
+
+    const phaseSignal = computePhaseSignal(targetEvents, wellness, today);
+
+    // Where the athlete is in their existing plan: for "advance", the fixed
+    // roadmap and the phase to program; for a redesign, where to continue from.
+    const continuationText = decision.mode !== "incremental" && decision.mode !== "recover" && activeProgram
+      ? buildContinuationText({
+          mode: decision.mode,
+          roadmap: activeProgram.roadmap,
+          targetIndex: decision.targetPhaseIndex ?? 0,
+          reason: decision.reason,
+          hasUpcomingEvent: targetEvents.length > 0,
+        })
+      : "";
+
+    const profileText = [
+      `Today's date: ${today}`,
+      `Current phase signal: ${phaseSignal}`,
+      `Sex: ${athlete.sex ?? "unspecified"}`,
+      `Age: ${athlete.age ?? "unspecified"}`,
+      `Training experience: ${athlete.training_experience_years ?? "unspecified"} years`,
+      `Training days per week: ${athlete.training_days_per_week} — schedule EXACTLY this many training days; the fixed sessions below count toward it; mark every remaining weekday as Rest`,
+      `Session length: ${athlete.session_length_minutes} minutes`,
+      `Preferred split: ${athlete.preferred_split || "no preference"}`,
+      ``,
+      `Fixed weekly sessions — already committed and part of the ${athlete.training_days_per_week} training days above (e.g. group classes):`,
+      fixedSessionLines,
+      ``,
+      `Equipment: ${(athlete.equipment || []).join(", ") || "assume standard commercial gym + functional kit"}`,
+      `Goal: ${athlete.goal || "general fitness"}`,
+      `Injuries/constraints: ${athlete.injuries_constraints || "none reported"}`,
+      ``,
+      `Target events:`,
+      eventLines,
+      ...(pastEventsText ? [pastEventsText] : []),
+      ``,
+      freshnessBlock,
+      ``,
+      `Training load (from intervals.icu): ${
+        wellness ? `CTL ${wellness.ctl}, ATL ${wellness.atl}, TSB ${wellness.tsb} (as of ${wellness.asOf})` : "not connected"
+      }`,
+      `Recent activities (intervals.icu, most recent first):`,
+      activitySummary,
+      ``,
+      // With a Hevy log the actual sets are below; the profile's current_lifts
+      // (one set per exercise, often a back-off set) would only add noise.
+      ...(hasHevyLog ? [] : [`Current lifts (from profile):`, liftLines, ``]),
+      trainingLogBlock,
+      ``,
+      prescriptionBlock,
+      ``,
+      `Athlete's Hevy exercise names (most used first — reuse these names exactly):`,
+      exerciseVocabulary,
+      ``,
+      `Current macro targets: ${
+        currentTargets ? `${currentTargets.target_calories} kcal, ${currentTargets.protein_g}P/${currentTargets.carbs_g}C/${currentTargets.fat_g}F` : "not calculated"
+      }`,
+      ...(continuationText ? [``, continuationText] : []),
+    ].join("\n");
+
+    // What the athlete told us since (check-in notes, and swaps made on the
+    // Program page). Both go to the call that writes the week. A weekly update
+    // first puts back the swaps that have run their course (see
+    // settleSwapsForUpdate); a rebuilt week is asked to keep the rest; a new
+    // phase or a redesign starts a fresh week, so its swaps end there.
+    const notes = await loadActiveNotes(db, uid);
+    const workingAround = new Set(notes.filter((n) => n.status !== "resolved").map((n) => n.id));
+    const resolvedNotes = new Set(notes.filter((n) => n.status === "resolved").map((n) => n.id));
+    const settledSwaps = existingWeek && (decision.mode === "incremental" || decision.mode === "rebuild")
+      ? settleSwapsForUpdate(existingWeek.sessions, storedSwaps, workingAround)
+      : { sessions: existingWeek?.sessions ?? [], kept: [] as SwapRecord[] };
+    // A swap made for pain that's now better isn't one to insist on.
+    const feedbackText = [
+      formatFeedbackBlock(notes),
+      formatSwapsBlock(settledSwaps.kept.filter((s) => !(s.noteId && resolvedNotes.has(s.noteId)))),
+    ].filter(Boolean).join("\n\n");
+    // With notes, the call that writes the week also answers each one.
+    const withFeedback = (system: string, jsonSchema: Record<string, unknown>) =>
+      withFeedbackResponses(system, jsonSchema, notes.length > 0);
+
+    let mergedProgram: ProgramOutput;
+    let changeSummary: string[] | undefined;
+    let feedbackResponses: FeedbackResponses | undefined;
+
+    if (decision.mode !== "incremental") {
+      const [overview, schedule] = await Promise.all([
+        extractStructuredJson({
+          system: OVERVIEW_SYSTEM_PROMPT,
+          userText: `Athlete profile:\n${profileText}\n\nGenerate the goal/periodization half of their program.`,
+          toolName: "record_program_overview",
+          toolDescription: "Record the goal/periodization half of the generated training program.",
+          inputSchema: programOverviewJsonSchema,
+          validator: programOverviewSchema,
+          maxTokens: 3000,
+        }),
+        extractStructuredJson({
+          ...withFeedback(SCHEDULE_SYSTEM_PROMPT, programScheduleJsonSchema),
+          userText: `Athlete profile:\n${profileText}${feedbackText ? `\n\n${feedbackText}` : ""}\n\nGenerate the concrete current-week half of their program.`,
+          toolName: "record_program_schedule",
+          toolDescription: "Record the concrete current-week half of the generated training program.",
+          validator: scheduleWithFeedbackSchema,
+          maxTokens: 7000,
+        }),
+      ]);
+
+      const { feedbackResponses: answered, ...week } = schedule;
+      feedbackResponses = answered;
+      const candidate = { ...overview, ...week, events: reconcileEvents(overview.events, targetEvents, todayStart) };
+      if (decision.mode === "advance") {
+        // Moving to the next phase keeps the athlete's periodization: the
+        // roadmap is carried over (only re-dated if they moved on early), not
+        // whatever the model wrote for it.
+        const from = activeProgram!.roadmap[decision.fromPhaseIndex!];
+        const to = activeProgram!.roadmap[decision.targetPhaseIndex!];
+        candidate.roadmap = roadmapForAdvance(normalizeRoadmap(activeProgram!.roadmap), decision.targetPhaseIndex!, today);
+        changeSummary = [
+          `Moved to the next phase of your plan: ${from?.phase ?? "previous phase"} → ${to?.phase ?? "next phase"}.`,
+          ...(overview.currentState?.highlights ?? []),
+        ];
+      } else if (decision.mode === "rebuild") {
+        candidate.roadmap = normalizeRoadmap(activeProgram!.roadmap);
+        changeSummary = [REBUILD_CHANGE_NOTE, ...(overview.currentState?.highlights ?? [])];
+      }
+      const parsed = programSchema.safeParse(candidate);
+      if (!parsed.success) {
+        throw new Error(`Merged program failed validation: ${parsed.error.message}`);
+      }
+      mergedProgram = parsed.data;
+    } else {
+      const update = await extractStructuredJson({
+        ...withFeedback(INCREMENTAL_SYSTEM_PROMPT, programUpdateJsonSchema),
+        userText: [
+          `Athlete profile:\n${profileText}`,
+          ``,
+          `Existing current week (adjust this, don't replace the surrounding plan):`,
+          `weeklyStructure: ${JSON.stringify(existingWeek!.weeklyStructure)}`,
+          `sessions: ${JSON.stringify(settledSwaps.sessions)}`,
+          ...(feedbackText ? [``, feedbackText] : []),
+          ``,
+          `Generate the adjusted current week + changelog.`,
+        ].join("\n"),
+        toolName: "record_program_update",
+        toolDescription: "Record the adjusted current week of the athlete's program.",
+        validator: updateWithFeedbackSchema,
+        maxTokens: 7000,
+      });
+
+      changeSummary = update.changeSummary;
+      feedbackResponses = update.feedbackResponses;
+      const candidate = {
+        title: activeProgram!.title,
+        goalSummary: activeProgram!.goalSummary,
+        split: activeProgram!.split,
+        daysPerWeek: activeProgram!.daysPerWeek,
+        events: activeProgram!.events,
+        roadmap: normalizeRoadmap(activeProgram!.roadmap),
+        progressionRules: activeProgram!.progressionRules,
+        deloadGuidance: activeProgram!.deloadGuidance,
+        warmupNotes: activeProgram!.warmupNotes,
+        sportNotes: activeProgram!.sportNotes,
+        currentState: update.currentState,
+        weeklyStructure: update.weeklyStructure,
+        sessions: mergeUpdatedWeek(settledSwaps.sessions, update),
+        coachNotes: update.coachNotes,
+        nutritionNote: update.nutritionNote,
+        running: update.running,
+      };
+      const parsed = programSchema.safeParse(candidate);
+      if (!parsed.success) {
+        throw new Error(`Merged incremental program failed validation: ${parsed.error.message}`);
+      }
+      mergedProgram = parsed.data;
+    }
+    return { program: mergedProgram, changeSummary, notes, feedbackResponses, keptSwaps: settledSwaps.kept, inputsReadAt };
+  };
+
+  const written = decision.mode === "recover" ? recoveryWrittenProgram() : await coachWrittenProgram();
+  const { program: mergedProgram, changeSummary, notes } = written;
+
+  const swaps = swapsStillInWeek(mergedProgram.sessions, written.keptSwaps);
+  const { settlements, stored: answeredFeedback } = settleNotes(notes, written.feedbackResponses);
 
   const newRef = db.collection(`users/${uid}/programs`).doc();
   const phaseIndex = decision.mode === "full" ? 0 : decision.targetPhaseIndex ?? 0;
@@ -583,7 +630,7 @@ export async function runGenerateProgram(
       ...(answeredFeedback.length ? { feedbackResponses: answeredFeedback } : {}),
       swaps,
       profileSnapshot: athlete,
-      inputsReadAt,
+      ...(written.inputsReadAt ? { inputsReadAt: written.inputsReadAt } : {}),
       // Where this program is in its periodization. A weekly update or rebuilt
       // week carries both forward unchanged (so the block's age isn't reset
       // every week); moving to a new phase or a redesign starts a new block today.

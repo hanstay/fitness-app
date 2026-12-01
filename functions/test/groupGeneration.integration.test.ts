@@ -97,14 +97,14 @@ describe("group generation", () => {
   });
 
   it("scenario 2: group's stated events win over an extra event the model proposes", async () => {
-    await seedGroup("g2", ["a", "b"], { events: [{ name: "Hyrox Men's Doubles", date: "2026-11-29" }] });
+    await seedGroup("g2", ["a", "b"], { events: [{ name: "City Doubles Race", date: "2026-11-29" }] });
     await seedMember("a", "a", "g2");
     await seedMember("b", "b", "g2");
 
     mockExtractStructuredJson.mockImplementationOnce(async () => ({
       ...(FIXTURES.record_group_program as Record<string, unknown>),
       events: [
-        { name: "Hyrox Men's Doubles", date: "2026-11-29", weeksOut: "~9999 weeks", goal: "Race well." },
+        { name: "City Doubles Race", date: "2026-11-29", weeksOut: "~9999 weeks", goal: "Race well." },
         { name: "A Race The Group Never Stated", date: "2027-01-01", weeksOut: "~20 weeks", goal: "Also do this one." },
       ],
     }));
@@ -114,7 +114,7 @@ describe("group generation", () => {
     const activeSnap = await db.collection("groups/g2/programs").where("status", "==", "active").get();
     const events = activeSnap.docs[0].data().events;
     expect(events).toHaveLength(1);
-    expect(events[0].name).toBe("Hyrox Men's Doubles");
+    expect(events[0].name).toBe("City Doubles Race");
     // weeksOut recomputed in code, not the model's "~9999 weeks".
     expect(events[0].weeksOut).not.toBe("~9999 weeks");
   });
@@ -310,6 +310,51 @@ describe("group generation", () => {
     const history = (await db.collection("users/a/planHistory").orderBy("createdAt").get()).docs.map((d) => d.data());
     expect(history.map((h) => [h.source, h.mode, h.phase])).toEqual([["group", "full", "Base"], ["group", "advance", "Build"], ["group", "incremental", "Build"]]);
     expect(history[1].changeSummary[0]).toContain("Base → Build");
+  });
+
+  it("scenario 21: after the group's event, the shared plan recovers for a length read from the leader's data", async () => {
+    await seedGroup("g21", ["a", "b"], { events: [{ name: "Race", date: "2026-09-12" }] });
+    await seedMember("a", "a", "g21");
+    await seedMember("b", "b", "g21");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 13, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 90, duration_s: 5400 });
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const peak = { ...fixture.roadmap[0], phase: "Peak", startDate: "2026-08-20", endDate: "2026-09-12" };
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? { ...fixture, roadmap: [peak] } : defaultFixtureResponse(params));
+    await runGenerateProgram("a");
+    mockExtractStructuredJson.mockClear();
+
+    await runGenerateProgram("b");
+
+    expect(mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName)).toEqual(["record_member_layer"]);
+    const active = (await db.collection("groups/g21/programs").where("status", "==", "active").get()).docs[0].data();
+    expect(active.currentPhaseIndex).toBe(1);
+    expect(active.roadmap[1]).toMatchObject({ phase: "Recover & Reset", startDate: "2026-09-13", endDate: "2026-09-19" });
+    expect(active.events).toEqual([]);
+    expect((await db.doc("groups/g21/members/b").get()).data()?.changeSummary?.[0]).toContain("7 days of Recover & Reset");
+  });
+
+  it("scenario 22: a member's update sizes the group's recovery from the leader's load and CTL, not the member's own", async () => {
+    await seedGroup("g22", ["a", "b"], { events: [{ name: "Race", date: "2026-09-12" }] });
+    await seedMember("a", "a", "g22");
+    await seedMember("b", "b", "g22");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 120, duration_s: 5400 });
+    await db.doc("users/b/state/summary").update({ wellness: { ctl: 10, atl: 10, tsb: 0, asOf: "2026-09-14" } });
+    await db.doc("users/b/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 200, duration_s: 9000 });
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const peak = { ...fixture.roadmap[0], phase: "Peak", startDate: "2026-08-20", endDate: "2026-09-12" };
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? { ...fixture, roadmap: [peak] } : defaultFixtureResponse(params));
+    await runGenerateProgram("a");
+    mockExtractStructuredJson.mockClear();
+
+    await runGenerateProgram("b");
+
+    const active = (await db.collection("groups/g22/programs").where("status", "==", "active").get()).docs[0].data();
+    expect(active.roadmap[1]).toMatchObject({ phase: "Recover & Reset", startDate: "2026-09-13", endDate: "2026-09-22" });
+    expect((await db.doc("groups/g22/members/b").get()).data()?.changeSummary?.[0]).toContain("10 days of Recover & Reset");
   });
 
   it("scenario 11: two members starting the shared plan at once design it once", async () => {
