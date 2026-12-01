@@ -573,6 +573,25 @@ describe("a group's race debrief", () => {
     expect(await recoveryEnd(program)).toBe("2026-12-02");
   });
 
+  it("never ends the shared recovery before it starts when a member ahead of the leader answers on race day", async () => {
+    const program = await seedGroup(7);
+    setNow("2026-11-29T20:00:00Z");
+    await save("mem", { outcome: "didNotRace", finishTimeMinutes: null, body: "fresh" }, KIRITIMATI);
+    const phase = (await roadmapOf(program)).find((p) => p.phase === "Recover & Reset")!;
+    expect(phase.startDate).toBe("2026-11-30");
+    expect(phase.endDate >= phase.startDate).toBe(true);
+    expect(phase.endDate).toBe("2026-11-30");
+  });
+
+  it("keeps the shared recovery from ending before it starts when the next event leaves no room on race day", async () => {
+    const program = await seedGroup(7);
+    await db.doc("groups/g1").update({ events: [RACE, { name: "Half B", date: "2026-12-09" }] });
+    setNow("2026-11-29T20:00:00Z");
+    await save("mem", { body: "fresh" }, KIRITIMATI);
+    const phase = (await roadmapOf(program)).find((p) => p.phase === "Recover & Reset")!;
+    expect(phase.endDate).toBe("2026-11-30");
+  });
+
   it("ends the shared recovery early only if everyone who answered said they did not race", async () => {
     const program = await seedGroup();
     const none = { outcome: "didNotRace", finishTimeMinutes: null, body: "fresh" };
