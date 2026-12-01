@@ -13,12 +13,16 @@ vi.mock("@anthropic-ai/sdk", () => ({
   },
 }));
 
+const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), log: vi.fn() }));
+vi.mock("firebase-functions/logger", () => mockLogger);
+
 import { extractStructuredJson, decodeStringifiedJson } from "../src/lib/claude";
 
 const schema = z.object({ value: z.number().min(0) });
 
 beforeEach(() => {
   mockCreate.mockReset();
+  mockLogger.warn.mockReset();
   process.env.ANTHROPIC_API_KEY = "test-key";
 });
 
@@ -253,5 +257,101 @@ describe("decodeStringifiedJson", () => {
       g: "null",
       h: [' {"x": true} '],
     })).toEqual({ a: [{ b: { c: 1 } }], d: "plain", e: "[not json", f: "42", g: "null", h: [{ x: true }] });
+  });
+});
+
+describe("extractStructuredJson validation logging", () => {
+  const FAILED = "extractStructuredJson output failed validation";
+  const nestedSchema = z.object({
+    note: z.string().min(1),
+    limiter: z.object({ cause: z.enum(["fatigue", "heat"]) }),
+  });
+  const toolReply = (input: unknown, stop_reason = "tool_use") => ({
+    content: [{ type: "tool_use", id: "toolu_log", name: "record_thing", input }],
+    stop_reason,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  const run = (validator: z.ZodType<unknown> = nestedSchema) =>
+    extractStructuredJson({
+      system: "sys",
+      userText: "hi",
+      toolName: "record_thing",
+      toolDescription: "desc",
+      inputSchema: { type: "object" },
+      validator,
+    });
+  const failedWarns = () => mockLogger.warn.mock.calls.filter((c) => c[0] === FAILED);
+  const valid = { note: "ok", limiter: { cause: "fatigue" } };
+
+  it("logs the failed attempt once, with path and code only, when a retry then succeeds", async () => {
+    mockCreate
+      .mockResolvedValueOnce(toolReply({ note: "", limiter: { cause: "fatigue" } }))
+      .mockResolvedValueOnce(toolReply(valid));
+
+    await expect(run()).resolves.toEqual(valid);
+
+    expect(failedWarns()).toEqual([[FAILED, { toolName: "record_thing", attempt: 0, issues: [{ path: "note", code: "too_small" }] }]]);
+  });
+
+  it("logs each failed attempt with its attempt number, then still throws StructuredOutputError", async () => {
+    mockCreate
+      .mockResolvedValueOnce(toolReply({ note: "", limiter: { cause: "fatigue" } }))
+      .mockResolvedValueOnce(toolReply({ note: "fine", limiter: { cause: "heat-x" } }));
+
+    await expect(run()).rejects.toMatchObject({
+      name: "StructuredOutputError",
+      message: expect.stringContaining("Claude output failed validation after retry"),
+      issues: [expect.objectContaining({ code: "invalid_enum_value" })],
+    });
+
+    expect(failedWarns().map((c) => [c[1].attempt, c[1].issues])).toEqual([
+      [0, [{ path: "note", code: "too_small" }]],
+      [1, [{ path: "limiter.cause", code: "invalid_enum_value" }]],
+    ]);
+  });
+
+  it("logs nothing about validation when the first attempt passes", async () => {
+    mockCreate.mockResolvedValueOnce(toolReply(valid));
+    await run();
+    expect(failedWarns()).toEqual([]);
+  });
+
+  it("logs no validation failure when a stringified nested value is decoded and accepted", async () => {
+    const arraySchema = z.object({ items: z.array(z.object({ n: z.number() })) });
+    mockCreate.mockResolvedValueOnce(toolReply({ items: '[{"n":1}]' }));
+
+    await expect(run(arraySchema)).resolves.toEqual({ items: [{ n: 1 }] });
+
+    expect(failedWarns()).toEqual([]);
+    expect(mockLogger.warn).toHaveBeenCalledWith("extractStructuredJson decoded stringified tool input", { toolName: "record_thing", attempt: 0 });
+  });
+
+  it("logs the path and zod code of a nested failure, never the value or the zod message", async () => {
+    const secretCause = "SECRET-X";
+    const secretNote = "free text from the athlete: knee pain at km 12";
+    mockCreate
+      .mockResolvedValueOnce(toolReply({ note: secretNote, limiter: { cause: secretCause } }))
+      .mockResolvedValueOnce(toolReply(valid));
+
+    await run();
+
+    expect(failedWarns()).toHaveLength(1);
+    const [[, payload]] = failedWarns();
+    expect(payload.issues).toEqual([{ path: "limiter.cause", code: "invalid_enum_value" }]);
+    const logged = JSON.stringify(failedWarns());
+    expect(logged).not.toContain(secretCause);
+    expect(logged).not.toContain(secretNote);
+    expect(logged).not.toContain("Invalid enum value");
+    expect(logged).not.toContain("Expected");
+  });
+
+  it("logs no validation failure for a max_tokens cut-off or a missing tool call", async () => {
+    mockCreate
+      .mockResolvedValueOnce(toolReply({}, "max_tokens"))
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "no tool" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } });
+
+    await expect(run()).rejects.toMatchObject({ name: "StructuredOutputError", issues: [] });
+
+    expect(failedWarns()).toEqual([]);
   });
 });

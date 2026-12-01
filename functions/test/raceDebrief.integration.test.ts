@@ -457,6 +457,30 @@ describe("generateRaceDebrief", () => {
       expect(JSON.stringify(logged)).toContain('"code":"too_small"');
       expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
     });
+
+    it("logs a rejected first reply once with path and code only, and still saves the valid retry", async () => {
+      const badCause = "Pacing";
+      const secretEvidence = "SECRET-EVIDENCE the wall at km 30 in the heat";
+      mockAnthropicCreate
+        .mockResolvedValueOnce(reply({ ...modelOutput, limiter: { cause: badCause, evidence: secretEvidence } }))
+        .mockResolvedValueOnce(reply(modelOutput));
+      mockLogger.warn.mockClear();
+      await seedSolo("lg4");
+      await save("lg4", {});
+
+      const res = await call(generateRaceDebrief, "lg4", { eventKey: KEY, timeZone: SG });
+
+      expect(res.sections.result).toBe(modelOutput.result);
+      expect(mockAnthropicCreate).toHaveBeenCalledTimes(2);
+      const rejected = mockLogger.warn.mock.calls.filter((c) => c[0] === "extractStructuredJson output failed validation");
+      expect(rejected).toEqual([
+        ["extractStructuredJson output failed validation", { toolName: "record_race_debrief", attempt: 0, issues: [{ path: "limiter.cause", code: "invalid_enum_value" }] }],
+      ]);
+      const logged = JSON.stringify(mockLogger.warn.mock.calls);
+      expect(logged).not.toContain(badCause);
+      expect(logged).not.toContain(secretEvidence);
+      expect(logged).not.toContain(modelOutput.result);
+    });
   });
 
   it("serves the cached debrief while the answers are the same, and regenerates when they change, keeping the old one", async () => {
