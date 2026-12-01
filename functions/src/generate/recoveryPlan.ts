@@ -1,18 +1,32 @@
 import { Firestore } from "firebase-admin/firestore";
 import { passedEventToRecoverFrom, RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "../lib/eventReconciliation";
-import { addDays } from "../lib/checkinFormat";
+import { addDays, daysBetween } from "../lib/checkinFormat";
 import {
-  MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, RecoveryEvent, StoredActivity, eventActivity, lastEventDay, recoveryLengthDays,
+  MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, RecoveryEvent, StoredActivity, daysBeforeNextEventLeadUp, eventActivity, lastEventDay, recoveryLengthDays,
   recoveryLengthInput,
 } from "../lib/recovery";
-import { EasyDaysPlan, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
+import { EasyDaysPlan, EasyWindow, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
 
 type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
 
 export interface PlannedRecovery {
   event: RecoveryEvent;
   days: number;
+}
+
+function nextEventDateFrom(events: PlanEvent[] | null | undefined, today: string): string | null {
+  return upcomingEvents(events, today)
+    .map((e) => e.date)
+    .filter((d): d is string => !!d)
+    .sort()[0] ?? null;
+}
+
+function windowBeforeNextEvent(window: EasyWindow, lastDay: string, nextEventDate: string | null): EasyWindow | null {
+  if (!nextEventDate) return window;
+  const cap = addDays(lastDay, daysBeforeNextEventLeadUp(daysBetween(lastDay, nextEventDate)));
+  const end = window.end < cap ? window.end : cap;
+  return end >= window.start ? { start: window.start, end } : null;
 }
 
 async function recoveryAfter(
@@ -30,10 +44,7 @@ async function recoveryAfter(
     db.doc(`users/${uid}/state/summary`).get(),
   ]);
   const activities = activitiesSnap?.docs.map((d) => d.data() as StoredActivity) ?? [];
-  const nextEventDate = upcomingEvents(events, today)
-    .map((e) => e.date)
-    .filter((d): d is string => !!d)
-    .sort()[0] ?? null;
+  const nextEventDate = nextEventDateFrom(events, today);
   const days = recoveryLengthDays(recoveryLengthInput({
     event,
     activity: eventActivity(activities, event),
@@ -81,7 +92,7 @@ export async function planEasyDays(
   if (!tuneUp) return null;
   const event = { name: tuneUp.name, date: tuneUp.date ?? (tuneUp.endDate as string) };
   const window = sameEasyEvent(stored, event)
-    ? stored!.window
+    ? windowBeforeNextEvent(stored!.window, lastDayOf(tuneUp) as string, nextEventDateFrom(events, today))
     : easyWindow(lastDayOf(tuneUp) as string, (await recoveryAfter(db, uid, tuneUp, events, today)).days);
   return easyDaysPlan(event, window, today);
 }

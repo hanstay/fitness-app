@@ -37,11 +37,14 @@ function baseRecoveryDays(input: RecoveryLengthInput): number {
   return DEFAULT_DAYS;
 }
 
+export function daysBeforeNextEventLeadUp(daysToNextEvent: number): number {
+  return Math.max(0, daysToNextEvent - NEXT_EVENT_LEAD_UP_DAYS - 1);
+}
+
 export function recoveryLengthDays(input: RecoveryLengthInput): number {
   const clamped = Math.min(MAX_RECOVERY_DAYS, Math.max(MIN_DAYS, baseRecoveryDays(input)));
   if (input.daysToNextEvent == null) return clamped;
-  const roomBeforeLeadUp = input.daysToNextEvent - NEXT_EVENT_LEAD_UP_DAYS - 1;
-  return Math.max(0, Math.min(clamped, roomBeforeLeadUp));
+  return Math.min(clamped, daysBeforeNextEventLeadUp(input.daysToNextEvent));
 }
 
 export interface StoredActivity {
