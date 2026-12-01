@@ -60,15 +60,23 @@ describe("findAfterRaceEvent", () => {
     expect(findAfterRaceEvent({ roadmap, events: [tuneUp, target], today: "2026-11-22" })).toBeNull();
   });
 
-  it("finds the earlier target when a later one is ten days on, and still debriefs it (edge 15)", () => {
+  it("treats the earlier event as a tune-up when the next one is inside its lead-up and the roadmap runs to it (edge 15)", () => {
     const a = { name: "Half A", date: "2026-11-29" };
     const b = { name: "Half B", date: "2026-12-09" };
-    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29", 7), events: [a, b], today: "2026-11-30", debriefed: [a] })?.key).toBe(eventKey(a));
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-12-09"), events: [a, b], today: "2026-11-30" })).toBeNull();
   });
 
-  it("finds a past event from a recovery phase that follows it when the event left the profile", () => {
-    const found = findAfterRaceEvent({ roadmap: [], events: [], today: "2026-12-02", history: [roadmapTo("2026-11-29", 7)], historyEvents: [race] });
+  it("finds a past event from an earlier program's roadmap and events when the current ones no longer hold it", () => {
+    const found = findAfterRaceEvent({
+      roadmap: roadmapTo("2027-02-28"), events: [], today: "2026-12-02",
+      history: [{ roadmap: roadmapTo("2026-11-29", 7), events: [race] }],
+    });
     expect(found?.key).toBe(eventKey(race));
+  });
+
+  it("prefers the newer passed target over an older event that has a debrief", () => {
+    const old = { name: "Old 10k", date: "2026-10-10" };
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [old, race], today: "2026-11-30", debriefed: [old] })?.key).toBe(eventKey(race));
   });
 
   it("keeps an event that already has a debrief doc", () => {
