@@ -44,7 +44,7 @@ export function eventDates({ date, endDate }, { weekday = false } = {}) {
   return start.month === end.month ? `${start.day} – ${end.day} ${end.month}` : `${shortDate(date)} – ${shortDate(endDate)}`;
 }
 
-function datesWithYear({ date, endDate }) {
+export function datesWithYear({ date, endDate }) {
   const start = parts(date, { day: "numeric", month: "short", year: "numeric" });
   if (!endDate || endDate === date) return `${start.day} ${start.month} ${start.year}`;
   const end = parts(endDate, { day: "numeric", month: "short", year: "numeric" });
@@ -231,6 +231,8 @@ export function pastResultFor(event, pastDebriefs) {
     d.status === "answered" && d.date === event.date && nameKey(d.name) === nameKey(event.name));
   return found ? { finish: formatFinishTime(found.finishTimeMinutes), href: `debrief.html?event=${encodeURIComponent(found.eventKey)}` } : null;
 }
+
+export const nextGoalPastEvents = (p) => (p || []).filter((d) => d.status === "answered").slice(0, 5);
 
 export function pastEventLine(debrief) {
   return [debrief.name, shortDate(debrief.date), formatFinishTime(debrief.finishTimeMinutes)].filter(Boolean).join(" · ");

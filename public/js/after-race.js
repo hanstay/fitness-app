@@ -4,7 +4,7 @@
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import { functions } from "./firebase-init.js";
 import { showToast } from "./ui-messages.js";
-import { afterRaceCards, debriefCard, goalSaveFailure, pastEventLine, pastResultFor, raceDebriefRows } from "./after-race-view.js";
+import { afterRaceCards, debriefCard, goalSaveFailure, nextGoalPastEvents, pastEventLine, pastResultFor, raceDebriefRows } from "./after-race-view.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -38,7 +38,7 @@ function waitingHtml(card) {
 }
 
 function setGoalHtml(card, pastDebriefs) {
-  const past = (pastDebriefs || []).filter((d) => d.status === "answered");
+  const past = nextGoalPastEvents(pastDebriefs);
   return `<section id="nextGoal">
     <h2><span class="dot"></span>${esc(card.title)}</h2>
     <p class="small">${esc(card.text)}</p>
