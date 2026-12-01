@@ -12,8 +12,10 @@ import {
   normalizeRoadmap, AthleteProfileSnapshot, REBUILD_CHANGE_NOTE,
 } from "../lib/programDecisions";
 import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
-import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
-import { planRecovery, recoveryForDecision } from "./recoveryPlan";
+import {
+  easyDaysChangeSummary, easyDaysOverPromptText, easyDaysPromptText, recoveryChangeSummary, recoveryProgram, withEasyDays,
+} from "../lib/recovery";
+import { PlannedEasyDays, easyDaysNowOver, planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { mergeUpdatedWeek, normalizeWeek } from "../lib/programMerge";
 import { gatherGroundingData } from "./groundingData";
 import { runGenerateGroupProgram } from "./groupProgram";
@@ -295,6 +297,7 @@ interface WrittenProgram {
   feedbackResponses?: FeedbackResponses;
   keptSwaps: SwapRecord[];
   inputsReadAt?: Timestamp;
+  easyDays?: PlannedEasyDays | null;
 }
 
 export interface GenerateProgramOptions {
@@ -396,6 +399,8 @@ export async function runGenerateProgram(
   const coachWrittenProgram = async (): Promise<WrittenProgram> => {
     const targetEvents = upcomingEvents(athlete.events, today);
     const pastEventsText = formatPastEvents(pastEvents(athlete.events, today), athlete.goal);
+    const easyDays = await planEasyDays(db, uid, activeProgram?.roadmap, athlete.events, today);
+    const easyDaysOver = easyDaysNowOver(activeProgram?.easyDays, easyDays);
 
     // Data stored after this wasn't read, so it's still new to the check-in
     // even though the program commits later (see public/js/plan-update-readiness.js).
@@ -452,6 +457,7 @@ export async function runGenerateProgram(
       `Target events:`,
       eventLines,
       ...(pastEventsText ? [pastEventsText] : []),
+      ...(easyDays ? [``, easyDaysPromptText(easyDays.eventName, easyDays.dates)] : []),
       ``,
       freshnessBlock,
       ``,
@@ -554,6 +560,7 @@ export async function runGenerateProgram(
           `Existing current week (adjust this, don't replace the surrounding plan):`,
           `weeklyStructure: ${JSON.stringify(existingWeek!.weeklyStructure)}`,
           `sessions: ${JSON.stringify(settledSwaps.sessions)}`,
+          ...(easyDaysOver.length ? [easyDaysOverPromptText(activeProgram!.easyDays.eventName, easyDaysOver)] : []),
           ...(feedbackText ? [``, feedbackText] : []),
           ``,
           `Generate the adjusted current week + changelog.`,
@@ -590,7 +597,15 @@ export async function runGenerateProgram(
       }
       mergedProgram = parsed.data;
     }
-    return { program: mergedProgram, changeSummary, notes, feedbackResponses, keptSwaps: settledSwaps.kept, inputsReadAt };
+    if (easyDays) {
+      mergedProgram = withEasyDays(mergedProgram, easyDays.weekdays, {
+        daysPerWeek: athlete.training_days_per_week,
+        sessionLengthMinutes: athlete.session_length_minutes,
+        fixedSessions: athlete.fixed_sessions,
+      });
+      changeSummary = [easyDaysChangeSummary(easyDays.eventName, easyDays.window), ...(changeSummary ?? [])];
+    }
+    return { program: mergedProgram, changeSummary, notes, feedbackResponses, keptSwaps: settledSwaps.kept, inputsReadAt, easyDays };
   };
 
   const written = decision.mode === "recover" ? recoveryWrittenProgram() : await coachWrittenProgram();
@@ -631,6 +646,7 @@ export async function runGenerateProgram(
       swaps,
       profileSnapshot: athlete,
       ...(written.inputsReadAt ? { inputsReadAt: written.inputsReadAt } : {}),
+      ...(written.easyDays ? { easyDays: written.easyDays } : {}),
       // Where this program is in its periodization. A weekly update or rebuilt
       // week carries both forward unchanged (so the block's age isn't reset
       // every week); moving to a new phase or a redesign starts a new block today.

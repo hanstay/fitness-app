@@ -520,3 +520,58 @@ describe("whose date is today", () => {
     expect(prompt).toContain("- intervals.icu: last synced 2026-09-16;");
   });
 });
+
+describe("easy days after a tune-up race", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("makes the days after an earlier race easy in a weekly update, inside the current block", async () => {
+    const events = [{ name: "Half Marathon", date: "2026-11-28" }, { name: "Marathon", date: "2027-01-10" }];
+    await seedUser("e1", { events });
+    await db.doc("users/e1/state/summary").set({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-11-30" } }, { merge: true });
+    await db.doc("users/e1/activities/a1").set({ date: "2026-11-28", type: "Run", training_load: 82, duration_s: 5400 });
+    const roadmap = [{
+      phase: "Marathon Build", dates: "Nov – Jan", startDate: "2026-11-01", endDate: "2027-01-10",
+      focus: "Build", lifting: "Maintain", running: null, nutrition: null,
+    }];
+    await db.collection("users/e1/programs").add({
+      status: "active", createdAt: FieldValue.serverTimestamp(),
+      blockStartedAt: Timestamp.fromDate(new Date("2026-11-01T00:00:00Z")),
+      title: "Existing plan", goalSummary: "x", split: "Upper/Lower", daysPerWeek: 4,
+      events: [], progressionRules: "x", deloadGuidance: "x", warmupNotes: "x",
+      coachNotes: null, sportNotes: null, nutritionNote: null, running: null, currentState: null,
+      roadmap, currentPhaseIndex: 0,
+      weeklyStructure: [{ day: "Monday", focus: "Upper", note: null }],
+      sessions: [{ day: "Monday", label: "Upper", focus_note: null, exercises: [{ name: "Bench Press (Barbell)", sets: 3, reps: "8", rir: "2", rest_seconds: 90, load_note: null, substitution_note: null }] }],
+      profileSnapshot: baseAthlete({ events }),
+    });
+
+    const result = await runGenerateProgram("e1");
+
+    expect(toolNamesCalled()).toEqual(["record_program_update"]);
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText).toContain(
+      "Easy days after Half Marathon: Tuesday 2026-12-01, Wednesday 2026-12-02, Thursday 2026-12-03, Friday 2026-12-04, Saturday 2026-12-05.");
+    const p = (await db.collection("users/e1/programs").where("status", "==", "active").get()).docs[0].data();
+    expect(p.roadmap).toEqual(roadmap);
+    expect(p.sessions.map((s: { day: string; label: string }) => [s.day, s.label])).toEqual([
+      ["Monday", "Upper"],
+      ["Tuesday", "Easy aerobic + mobility"],
+      ["Thursday", "Mobility + light technique"],
+      ["Friday", "Easy aerobic + mobility"],
+    ]);
+    expect(result.changeSummary?.[0]).toBe("Easy days until 5 Dec after Half Marathon.");
+    expect(p.easyDays.weekdays).toEqual(["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
+
+    vi.setSystemTime(new Date("2026-12-08T12:00:00Z"));
+    mockExtractStructuredJson.mockClear();
+    const later = await runGenerateProgram("e1");
+
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText).toContain(
+      "Tuesday, Wednesday, Thursday, Friday, Saturday were easy days after Half Marathon, which are now over");
+    expect(later.changeSummary).not.toContainEqual(expect.stringContaining("Easy days"));
+  });
+});

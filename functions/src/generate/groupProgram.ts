@@ -18,8 +18,10 @@ import {
   REBUILD_CHANGE_NOTE,
 } from "../lib/programDecisions";
 import { eventDates, formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
-import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
-import { planRecovery, recoveryForDecision } from "./recoveryPlan";
+import {
+  RecoverySchedule, easyDaysChangeSummary, easyDaysPromptText, recoveryChangeSummary, recoveryProgram, withEasyDays,
+} from "../lib/recovery";
+import { PlannedEasyDays, planEasyDays, planRecovery, recoveryForDecision, sameEasyDays } from "./recoveryPlan";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
 import type { PrescriptionProgram } from "../lib/trainingLog";
 import { applySessionLoads } from "../lib/sessionLoads";
@@ -196,7 +198,7 @@ async function storedTimeZone(db: Firestore, uid: string | null): Promise<string
   return validTimeZone(summary.get("timeZone"));
 }
 
-function buildGroupContextText(group: GroupInfo, today: string): string {
+function buildGroupContextText(group: GroupInfo, today: string, easyDays: PlannedEasyDays | null): string {
   const targetEvents = upcomingEvents(group.events, today);
   const pastEventsText = formatPastEvents(pastEvents(group.events, today), group.goal);
   const eventLines = targetEvents.length
@@ -214,6 +216,7 @@ function buildGroupContextText(group: GroupInfo, today: string): string {
     `Group's target event(s):`,
     eventLines,
     pastEventsText || null,
+    easyDays ? easyDaysPromptText(easyDays.eventName, easyDays.dates) : null,
     `Group's shared training days/week: ${group.daysPerWeek} — schedule EXACTLY this many training days`,
     `Group's shared fixed weekly sessions (already committed, part of the days/week above):`,
     fixedLines,
@@ -288,10 +291,12 @@ export async function runGenerateGroupProgram(
   // Older shared weeks can say "Mon" or "Day 1" — see generateProgram.ts.
   const existingWeek = activeGroupProgram ? normalizeWeek(activeGroupProgram) : null;
   const groupToday = localDate(new Date(), groupTimeZone);
+  const dataUid = group.leaderUid ?? uid;
   const recovery = activeGroupProgram
-    ? await planRecovery(db, group.leaderUid ?? uid, activeGroupProgram.roadmap, group.events, groupToday)
+    ? await planRecovery(db, dataUid, activeGroupProgram.roadmap, group.events, groupToday)
     : null;
-  const decision = decideRegen({
+  const easyDays = await planEasyDays(db, dataUid, activeGroupProgram?.roadmap, group.events, groupToday);
+  const regen = decideRegen({
     hasActiveProgram: activeGroupProgram != null,
     structuralChange: activeGroupProgram != null && groupStructuralChange({
       memberAthletes,
@@ -305,6 +310,15 @@ export async function runGenerateGroupProgram(
     recovery: recoveryForDecision(recovery),
     timeZone: groupTimeZone,
   });
+  const decision = regen.mode === "incremental" && !sameEasyDays(activeGroupProgram?.easyDays, easyDays)
+    ? { ...regen, mode: "rebuild" as const, reason: "the easy days after a race have changed" }
+    : regen;
+  const weekEasyDays = decision.mode === "recover" ? null : easyDays;
+  const groupSchedule: RecoverySchedule = {
+    daysPerWeek: group.daysPerWeek,
+    sessionLengthMinutes: memberAthletes[dataUid]?.session_length_minutes,
+    fixedSessions: group.fixedSessions,
+  };
   const groupTodayStart = new Date(`${groupToday}T00:00:00Z`);
 
   let sharedProgram: ProgramSharedOutput;
@@ -320,14 +334,10 @@ export async function runGenerateGroupProgram(
           days,
           previousRoadmap: activeGroupProgram!.roadmap,
           events: reconcileEvents(activeGroupProgram!.events ?? [], group.events, groupTodayStart),
-          schedule: {
-            daysPerWeek: group.daysPerWeek,
-            sessionLengthMinutes: memberAthletes[group.leaderUid ?? uid]?.session_length_minutes,
-            fixedSessions: group.fixedSessions,
-          },
+          schedule: groupSchedule,
         }));
       } else {
-        const groupContextText = buildGroupContextText(group, groupToday);
+        const groupContextText = buildGroupContextText(group, groupToday, easyDays);
         const memberVocabularies = Object.fromEntries(
           await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
         );
@@ -363,6 +373,7 @@ export async function runGenerateGroupProgram(
         } else if (decision.mode === "rebuild") {
           sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
         }
+        if (easyDays) sharedProgram = withEasyDays(sharedProgram, easyDays.weekdays, groupSchedule);
       }
 
       const batch = db.batch();
@@ -375,6 +386,7 @@ export async function runGenerateGroupProgram(
         ...sharedProgram,
         profileSnapshots: memberAthletes,
         groupSnapshot: { goal: group.goal, daysPerWeek: group.daysPerWeek, events: group.events, fixedSessions: group.fixedSessions },
+        ...(weekEasyDays ? { easyDays: weekEasyDays } : {}),
         currentPhaseIndex: decision.mode === "full" ? 0 : decision.targetPhaseIndex,
         // A rebuilt week stays in the same block.
         blockStartedAt: decision.mode === "rebuild" && blockStartedAtMs != null
@@ -478,16 +490,18 @@ export async function runGenerateGroupProgram(
   });
   const { settlements, stored: answeredFeedback } = settleNotes(notes, feedbackResponses);
 
-  const changeSummary = decision.mode === "advance"
-    ? [
-        `Moved to the next phase of the group plan: ${activeGroupProgram?.roadmap?.[decision.fromPhaseIndex!]?.phase ?? "previous phase"} → ${sharedProgram.roadmap[currentPhaseIndex]?.phase ?? "next phase"}.`,
-        ...(memberLayer.currentState?.highlights ?? []),
-      ]
-    : decision.mode === "rebuild"
-      ? [REBUILD_CHANGE_NOTE, ...(memberLayer.currentState?.highlights ?? [])]
+  const modeSummary = decision.mode === "advance"
+    ? [`Moved to the next phase of the group plan: ${activeGroupProgram?.roadmap?.[decision.fromPhaseIndex!]?.phase ?? "previous phase"} → ${sharedProgram.roadmap[currentPhaseIndex]?.phase ?? "next phase"}.`]
+    : regen.mode === "rebuild"
+      ? [REBUILD_CHANGE_NOTE]
       : decision.mode === "recover"
-        ? [...recoveryChangeSummary(recovery!.event.name, recovery!.days), ...(memberLayer.currentState?.highlights ?? [])]
-        : undefined;
+        ? recoveryChangeSummary(recovery!.event.name, recovery!.days)
+        : [];
+  const summary = [
+    ...(weekEasyDays ? [easyDaysChangeSummary(weekEasyDays.eventName, weekEasyDays.window)] : []),
+    ...modeSummary,
+  ];
+  const changeSummary = summary.length ? [...summary, ...(memberLayer.currentState?.highlights ?? [])] : undefined;
 
   // Stored on the member doc (program.html's "What changed" box reads it
   // there); set() replaces the whole doc, so a later run without one clears it.

@@ -1,14 +1,15 @@
 import { WEEKDAYS, Weekday, normalizeDay } from "./days";
-import { addDays, daysBetween } from "./checkinFormat";
+import { addDays, daysBetween, weekdayOf } from "./checkinFormat";
 import { RoadmapPhaseForContinuation, normalizeRoadmap, phaseDates, roadmapWithPhaseAfterEvent } from "./programDecisions";
 import { lastDayOf } from "./eventReconciliation";
+import { isRestFocus, mergeIncrementalSessions } from "./programMerge";
 import type { EventOutput, ProgramOutput, SessionOutput } from "./schemas";
 
 export const RECOVERY_PHASE_NAME = "Recover & Reset";
 export const RECOVERY_SUMMARY = "Easy aerobic work and mobility. No hard sessions while your body recovers.";
 
 const MIN_DAYS = 3;
-const MAX_DAYS = 21;
+export const MAX_RECOVERY_DAYS = 21;
 const DEFAULT_DAYS = 7;
 const NEXT_EVENT_LEAD_UP_DAYS = 14;
 const DEFAULT_SESSION_MINUTES = 45;
@@ -37,7 +38,7 @@ function baseRecoveryDays(input: RecoveryLengthInput): number {
 }
 
 export function recoveryLengthDays(input: RecoveryLengthInput): number {
-  const clamped = Math.min(MAX_DAYS, Math.max(MIN_DAYS, baseRecoveryDays(input)));
+  const clamped = Math.min(MAX_RECOVERY_DAYS, Math.max(MIN_DAYS, baseRecoveryDays(input)));
   if (input.daysToNextEvent == null) return clamped;
   const roomBeforeLeadUp = input.daysToNextEvent - NEXT_EVENT_LEAD_UP_DAYS - 1;
   return Math.max(0, Math.min(clamped, roomBeforeLeadUp));
@@ -133,31 +134,84 @@ function spreadEvenly<T>(items: T[], count: number): T[] {
   return Array.from({ length: Math.min(count, items.length) }, (_, i) => items[Math.floor((i * items.length) / count)]);
 }
 
-export function recoveryWeek(schedule: RecoverySchedule): Pick<ProgramOutput, "weeklyStructure" | "sessions"> {
-  const minutes = schedule.sessionLengthMinutes && schedule.sessionLengthMinutes > 0
+type FixedSession = { day: Weekday; activity: string };
+type Week = Pick<ProgramOutput, "weeklyStructure" | "sessions">;
+
+function sessionMinutes(schedule: RecoverySchedule): number {
+  return schedule.sessionLengthMinutes && schedule.sessionLengthMinutes > 0
     ? Math.max(15, schedule.sessionLengthMinutes)
     : DEFAULT_SESSION_MINUTES;
-  const fixed = (schedule.fixedSessions ?? [])
+}
+
+function fixedSessionsOf(schedule: RecoverySchedule): FixedSession[] {
+  return (schedule.fixedSessions ?? [])
     .map((s) => ({ day: normalizeDay(s.day), activity: s.activity }))
-    .filter((s): s is { day: Weekday; activity: string } => s.day != null);
+    .filter((s): s is FixedSession => s.day != null);
+}
+
+function easyDaySessions(day: Weekday, index: number, minutes: number, fixed: FixedSession[]): SessionOutput[] {
+  const fixedHere = fixed.filter((s) => s.day === day);
+  if (fixedHere.length) {
+    return fixedHere.map((s) => easySession(day, `${s.activity} (easy)`, [[s.activity, `${minutes} min`]]));
+  }
+  return [templateSession(day, index, minutes)];
+}
+
+function easyStructureDay(day: Weekday, sessions: SessionOutput[], fixed: FixedSession[]): Week["weeklyStructure"][number] {
+  return { day, focus: sessions[0].label, note: fixed.some((s) => s.day === day) ? "Your regular session, kept easy." : EASY_CUE };
+}
+
+export function recoveryWeek(schedule: RecoverySchedule): Week {
+  const minutes = sessionMinutes(schedule);
+  const fixed = fixedSessionsOf(schedule);
   const fixedDays = new Set(fixed.map((s) => s.day));
   const easyDays = spreadEvenly(WEEKDAYS.filter((d) => !fixedDays.has(d)), trainingDaysPerWeek(schedule) - fixedDays.size);
-
-  const sessions = WEEKDAYS.flatMap((day) => {
-    const fixedHere = fixed.filter((s) => s.day === day);
-    if (fixedHere.length) {
-      return fixedHere.map((s) => easySession(day, `${s.activity} (easy)`, [[s.activity, `${minutes} min`]]));
-    }
-    const easyIndex = easyDays.indexOf(day);
-    return easyIndex >= 0 ? [templateSession(day, easyIndex, minutes)] : [];
-  });
+  const trainingDays = WEEKDAYS.filter((d) => fixedDays.has(d) || easyDays.includes(d));
+  const sessions = trainingDays.flatMap((day) => easyDaySessions(day, easyDays.indexOf(day), minutes, fixed));
   const weeklyStructure = WEEKDAYS.map((day) => {
-    const session = sessions.find((s) => s.day === day);
-    return session
-      ? { day, focus: session.label, note: fixedDays.has(day) ? "Your regular session, kept easy this phase." : EASY_CUE }
-      : { day, focus: "Rest", note: "Rest day." };
+    const here = sessions.filter((s) => s.day === day);
+    return here.length ? easyStructureDay(day, here, fixed) : { day, focus: "Rest", note: "Rest day." };
   });
   return { weeklyStructure, sessions };
+}
+
+export function withEasyDays<T extends Week>(week: T, days: Weekday[], schedule: RecoverySchedule): T {
+  const minutes = sessionMinutes(schedule);
+  const fixed = fixedSessionsOf(schedule);
+  const fixedDays = new Set(fixed.map((s) => s.day));
+  const trains = (day: Weekday) => fixedDays.has(day) || week.sessions.some((s) => s.day === day) ||
+    week.weeklyStructure.some((e) => e.day === day && !isRestFocus(e.focus));
+  const trainingDays = WEEKDAYS.filter((d) => days.includes(d) && trains(d));
+  const templateDays = trainingDays.filter((d) => !fixedDays.has(d));
+  const easy = new Map(trainingDays.map((d) => [d, easyDaySessions(d, templateDays.indexOf(d), minutes, fixed)]));
+  const replaced = new Set<string>();
+  const weeklyStructure = week.weeklyStructure.flatMap((entry) => {
+    const sessions = easy.get(entry.day as Weekday);
+    if (!sessions) return [entry];
+    if (replaced.has(entry.day)) return [];
+    replaced.add(entry.day);
+    return [easyStructureDay(entry.day as Weekday, sessions, fixed)];
+  });
+  return {
+    ...week,
+    weeklyStructure,
+    sessions: mergeIncrementalSessions(week.sessions, [...easy.values()].flat()),
+  };
+}
+
+export interface EasyWindow {
+  start: string;
+  end: string;
+}
+
+export function easyWindow(event: RecoveryEvent, days: number): EasyWindow | null {
+  if (days <= 0) return null;
+  const lastDay = lastEventDay(event);
+  return { start: addDays(lastDay, 1), end: addDays(lastDay, days) };
+}
+
+export function easyDatesInWeek(window: EasyWindow, weekStart: string): string[] {
+  return Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)).filter((d) => d >= window.start && d <= window.end);
 }
 
 type RecoveryPhase = ProgramOutput["roadmap"][number];
@@ -205,4 +259,21 @@ export function recoveryProgram(params: {
 
 export function recoveryChangeSummary(eventName: string, days: number): string[] {
   return [`${eventName} is done. Your plan now starts ${days} days of ${RECOVERY_PHASE_NAME}: ${RECOVERY_SUMMARY}`];
+}
+
+export function easyDaysChangeSummary(eventName: string, window: EasyWindow): string {
+  const until = new Date(`${window.end}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  return `Easy days until ${until} after ${eventName}.`;
+}
+
+export function easyDaysPromptText(eventName: string, dates: string[]): string {
+  return [
+    `Easy days after ${eventName}: ${dates.map((d) => `${weekdayOf(d)} ${d}`).join(", ")}.`,
+    `Code replaces the sessions on those days with easy zone 1–2 aerobic work and mobility, and keeps fixed sessions there but easy.`,
+    `Plan the rest of the week around them: no hard session on those days, and ease back into intensity after them.`,
+  ].join("\n");
+}
+
+export function easyDaysOverPromptText(eventName: string, weekdays: string[]): string {
+  return `${weekdays.join(", ")} were easy days after ${eventName}, which are now over: write this phase's usual training on those days again.`;
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
+  withEasyDays, easyWindow, easyDatesInWeek, easyDaysChangeSummary,
 } from "../src/lib/recovery";
 import { programSchema } from "../src/lib/schemas";
 
@@ -215,5 +216,53 @@ describe("recoveryProgram", () => {
       schedule: { daysPerWeek: 3 },
     });
     expect(program.roadmap[1]).toMatchObject({ startDate: "2026-11-23", endDate: "2026-12-13" });
+  });
+});
+
+describe("easy days after a tune-up", () => {
+  const exercise = { name: "Squat", sets: 5, reps: "5", rir: "2", rest_seconds: 180, load_note: "100kg", substitution_note: null };
+  const coachWeek = {
+    weeklyStructure: [
+      { day: "Monday", focus: "Intervals", note: null },
+      { day: "Tuesday", focus: "Lower", note: null },
+      { day: "Wednesday", focus: "Rest", note: null },
+      { day: "Thursday", focus: "Upper", note: null },
+      { day: "Friday", focus: "Rest", note: null },
+      { day: "Saturday", focus: "Long run", note: null },
+      { day: "Sunday", focus: "Rest", note: null },
+    ],
+    sessions: ["Monday", "Tuesday", "Thursday", "Saturday"].map((day) => ({ day, label: `${day} hard`, focus_note: null, exercises: [exercise] })),
+  };
+
+  it("spans the days after the event's last day for its recovery length, and none with no room", () => {
+    expect(easyWindow({ name: "Half", date: "2026-10-25" }, 9)).toEqual({ start: "2026-10-26", end: "2026-11-03" });
+    expect(easyWindow({ name: "Stage race", date: "2026-10-23", endDate: "2026-10-25" }, 3)).toEqual({ start: "2026-10-26", end: "2026-10-28" });
+    expect(easyWindow({ name: "Half", date: "2026-10-25" }, 0)).toBeNull();
+  });
+
+  it("takes only the window's dates within the seven days from the week's start", () => {
+    const window = { start: "2026-10-26", end: "2026-11-03" };
+    expect(easyDatesInWeek(window, "2026-10-30")).toEqual(["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]);
+    expect(easyDatesInWeek(window, "2026-11-04")).toEqual([]);
+  });
+
+  it("replaces training on the easy days, keeps fixed sessions easy, and leaves the other days as the coach wrote them", () => {
+    const week = withEasyDays(coachWeek, ["Monday", "Tuesday", "Wednesday"], {
+      daysPerWeek: 4, sessionLengthMinutes: 60, fixedSessions: [{ day: "Tue", activity: "Hyrox class" }],
+    });
+    expect(week.sessions.map((s) => [s.day, s.label])).toEqual([
+      ["Monday", "Easy aerobic + mobility"],
+      ["Tuesday", "Hyrox class (easy)"],
+      ["Thursday", "Thursday hard"],
+      ["Saturday", "Saturday hard"],
+    ]);
+    expect(week.weeklyStructure.map((d) => d.focus)).toEqual([
+      "Easy aerobic + mobility", "Hyrox class (easy)", "Rest", "Upper", "Rest", "Long run", "Rest",
+    ]);
+    expect(programSchema.shape.sessions.safeParse(week.sessions).success).toBe(true);
+  });
+
+  it("summarises the window in neutral words", () => {
+    expect(easyDaysChangeSummary("Half Marathon", { start: "2026-10-26", end: "2026-11-03" })).toBe("Easy days until 3 Nov after Half Marathon.");
   });
 });
