@@ -447,10 +447,6 @@ describe("debriefCard", () => {
     expect(debriefCard(view({ debrief: answered() }))?.href).not.toContain("?");
   });
 
-  it("goes back to write when edited answers leave the written sections behind", () => {
-    expect(debriefCard(view({ debrief: answered() }))?.kind).toBe("write");
-  });
-
   describe("read window with a recovery end", () => {
     it.each([
       ["the day before recovery ends", "2026-12-02", "read"],

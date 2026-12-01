@@ -173,12 +173,11 @@ const WRITE_DAYS = 60;
 const READ_CAP_DAYS = 21;
 const READ_FALLBACK_DAYS = 7;
 
-/** The Today/Program/Check-in link to the viewer's own debrief, or null. */
 export function debriefCard(view) {
   const { event, banner, debrief, recoveryEnd, today } = view ?? {};
   if (!event || banner || debrief?.status !== "answered") return null;
   const lastDay = event.endDate ?? event.date;
-  if (debrief.pending || !debrief.sections) {
+  if (!debrief.sections) {
     return today <= addDays(lastDay, WRITE_DAYS)
       ? { kind: "write", text: "Your race debrief is ready to write", href: "debrief.html" }
       : null;
