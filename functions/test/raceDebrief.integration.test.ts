@@ -206,7 +206,7 @@ describe("getAfterRace", () => {
   it("lists past debriefs with their finish time once a goal is set (edge 22)", async () => {
     await seedSolo("s6");
     await save("s6", { finishTimeMinutes: 118 });
-    await call(setNextGoal, "s6", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
+    await call(setNextGoal, "s6", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
     const view = await call(getAfterRace, "s6", { timeZone: SG });
     expect(view.nextGoal.show).toBe(false);
     expect(view.pastDebriefs).toEqual([expect.objectContaining({ eventKey: KEY, name: RACE.name, status: "answered", finishTimeMinutes: 118 })]);
@@ -325,7 +325,7 @@ describe("saveRaceDebrief for a solo athlete", () => {
     const program = await seedSolo("p6b", { summary: { programGenerationStatus: "generating", programGenerationStartedAt: Timestamp.now() } });
     await save("p6b", { body: "hurts" }).catch(() => undefined);
     await db.doc("users/p6b/state/summary").update({ programGenerationStatus: "idle" });
-    await call(setNextGoal, "p6b", { eventKey: KEY, choice: "noEvent" });
+    await call(setNextGoal, "p6b", { eventKey: KEY, timeZone: SG, choice: "noEvent" });
     expect(await recoveryEnd(program)).toBe("2026-12-09");
   });
 
@@ -468,7 +468,7 @@ describe("setNextGoal for a solo athlete", () => {
   it("adds the event to the profile without removing others and closes the card (edges 21, 22)", async () => {
     await seedSolo("n1");
     await save("n1", {});
-    await call(setNextGoal, "n1", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
+    await call(setNextGoal, "n1", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
     const events = (await db.doc("users/n1").get()).get("athlete.events");
     expect(events).toEqual([expect.objectContaining(RACE), expect.objectContaining({ name: "Half B", date: "2027-03-01" })]);
     expect((await db.doc(`users/n1/raceDebriefs/${KEY}`).get()).get("nextGoal.choice")).toBe("event");
@@ -478,15 +478,15 @@ describe("setNextGoal for a solo athlete", () => {
   it("does not list the same event twice", async () => {
     await seedSolo("n1b");
     const event = { name: "Half B", date: "2027-03-01" };
-    await call(setNextGoal, "n1b", { eventKey: KEY, choice: "event", event });
-    await call(setNextGoal, "n1b", { eventKey: KEY, choice: "event", event });
+    await call(setNextGoal, "n1b", { eventKey: KEY, timeZone: SG, choice: "event", event });
+    await call(setNextGoal, "n1b", { eventKey: KEY, timeZone: SG, choice: "event", event });
     expect((await db.doc("users/n1b").get()).get("athlete.events")).toHaveLength(2);
   });
 
   it("refuses the finished race itself as the next goal and leaves the card open", async () => {
     await seedSolo("n1d");
     await save("n1d", {});
-    await expect(call(setNextGoal, "n1d", { eventKey: KEY, choice: "event", event: RACE })).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(call(setNextGoal, "n1d", { eventKey: KEY, timeZone: SG, choice: "event", event: RACE })).rejects.toMatchObject({ code: "invalid-argument" });
     expect((await db.doc("users/n1d").get()).get("athlete.events")).toEqual([RACE]);
     expect((await call(getAfterRace, "n1d", { timeZone: SG })).nextGoal.show).toBe(true);
   });
@@ -494,8 +494,8 @@ describe("setNextGoal for a solo athlete", () => {
   it("keeps both events when two are added at once", async () => {
     await seedSolo("n1c");
     await Promise.all([
-      call(setNextGoal, "n1c", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-03-01" } }),
-      call(setNextGoal, "n1c", { eventKey: KEY, choice: "event", event: { name: "Half C", date: "2027-04-01" } }),
+      call(setNextGoal, "n1c", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half B", date: "2027-03-01" } }),
+      call(setNextGoal, "n1c", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half C", date: "2027-04-01" } }),
     ]);
     const names = (await db.doc("users/n1c").get()).get("athlete.events").map((e: { name: string }) => e.name).sort();
     expect(names).toEqual(["Half B", "Half C", RACE.name].sort());
@@ -503,7 +503,7 @@ describe("setNextGoal for a solo athlete", () => {
 
   it("records no event, and closes the card", async () => {
     await seedSolo("n2");
-    await call(setNextGoal, "n2", { eventKey: KEY, choice: "noEvent" });
+    await call(setNextGoal, "n2", { eventKey: KEY, timeZone: SG, choice: "noEvent" });
     expect((await db.doc(`users/n2/raceDebriefs/${KEY}`).get()).get("nextGoal.choice")).toBe("noEvent");
     expect((await db.doc("users/n2").get()).get("athlete.events")).toEqual([RACE]);
     expect((await call(getAfterRace, "n2", { timeZone: SG })).nextGoal.show).toBe(false);
@@ -513,24 +513,24 @@ describe("setNextGoal for a solo athlete", () => {
     const program = await seedSolo("n3");
     await save("n3", { body: "hurts" });
     expect(await recoveryEnd(program)).toBe("2026-12-09");
-    await call(setNextGoal, "n3", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2026-12-20" } });
+    await call(setNextGoal, "n3", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half B", date: "2026-12-20" } });
     expect(await recoveryEnd(program)).toBe("2026-12-05");
   });
 
   it("ends recovery today when the new event leaves no room for it", async () => {
     const program = await seedSolo("n3b");
-    await call(setNextGoal, "n3b", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2026-12-09" } });
+    await call(setNextGoal, "n3b", { eventKey: KEY, timeZone: SG, choice: "event", event: { name: "Half B", date: "2026-12-09" } });
     expect(await recoveryEnd(program)).toBe("2026-11-30");
   });
 
   it("rejects bad events and bad keys", async () => {
     await seedSolo("n4");
-    const bad = (event: object) => call(setNextGoal, "n4", { eventKey: KEY, choice: "event", event });
+    const bad = (event: object) => call(setNextGoal, "n4", { eventKey: KEY, timeZone: SG, choice: "event", event });
     await expect(bad({ name: "", date: "2027-03-01" })).rejects.toMatchObject({ code: "invalid-argument" });
     await expect(bad({ name: "Half B", date: null })).rejects.toMatchObject({ code: "invalid-argument" });
     await expect(bad({ name: "Half B", date: null, endDate: null })).rejects.toMatchObject({ code: "invalid-argument" });
     await expect(bad({ name: "Half B", date: "2026-11-01" })).rejects.toMatchObject({ code: "invalid-argument" });
-    await expect(call(setNextGoal, "n4", { eventKey: "a/b", choice: "noEvent" })).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(call(setNextGoal, "n4", { eventKey: "a/b", timeZone: SG, choice: "noEvent" })).rejects.toMatchObject({ code: "invalid-argument" });
     expect((await db.doc("users/n4").get()).get("athlete.events")).toEqual([RACE]);
   });
 });
@@ -657,12 +657,12 @@ describe("a group's race debrief", () => {
   it("lets only the leader set the group's next goal (edge 18)", async () => {
     await seedGroup();
     const event = { name: "Half B", date: "2027-03-01" };
-    await expect(call(setNextGoal, "mem", { eventKey: KEY, choice: "event", event })).rejects.toMatchObject({ code: "permission-denied" });
-    await expect(call(setNextGoal, "mem", { eventKey: KEY, choice: "noEvent" })).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(call(setNextGoal, "mem", { eventKey: KEY, timeZone: PAGO, choice: "event", event })).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(call(setNextGoal, "mem", { eventKey: KEY, timeZone: PAGO, choice: "noEvent" })).rejects.toMatchObject({ code: "permission-denied" });
     expect((await db.doc("groups/g1").get()).get("events")).toEqual([RACE]);
 
-    await call(setNextGoal, "lead", { eventKey: KEY, choice: "event", event });
-    await call(setNextGoal, "lead", { eventKey: KEY, choice: "event", event });
+    await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event });
+    await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event });
     expect((await db.doc("groups/g1").get()).get("events")).toEqual([RACE, expect.objectContaining(event)]);
     expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toMatchObject({ choice: "event", setBy: "lead" });
     expect((await viewOf("mem", PAGO)).nextGoal.show).toBe(false);
@@ -672,7 +672,7 @@ describe("a group's race debrief", () => {
     await seedGroup();
     const upcoming = Array.from({ length: 10 }, (_, i) => ({ name: `Event ${i}`, date: `2027-0${(i % 9) + 1}-15` }));
     await db.doc("groups/g1").update({ events: [RACE, ...upcoming] });
-    await expect(call(setNextGoal, "lead", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-10-01" } }))
+    await expect(call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: { name: "Half B", date: "2027-10-01" } }))
       .rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
     expect((await db.doc("groups/g1").get()).get("events")).toEqual([RACE, ...upcoming]);
     expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toBeUndefined();
@@ -680,7 +680,7 @@ describe("a group's race debrief", () => {
 
   it("closes the card for everyone when the leader picks no event (edge 20)", async () => {
     await seedGroup();
-    await call(setNextGoal, "lead", { eventKey: KEY, choice: "noEvent" });
+    await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "noEvent" });
     expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toMatchObject({ choice: "noEvent", setBy: "lead" });
     for (const uid of ["lead", "mem", "mem2"]) {
       expect((await viewOf(uid, PAGO)).nextGoal).toMatchObject({ show: false, waiting: false });

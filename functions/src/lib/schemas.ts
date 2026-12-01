@@ -520,7 +520,7 @@ export const saveRaceDebriefInputSchema = z.union([
 ]);
 export type SaveRaceDebriefInput = z.infer<typeof saveRaceDebriefInputSchema>;
 
-export const raceDebriefRequestSchema = z.object({ eventKey: eventKeySchema, timeZone: timeZoneSchema.optional() }).strict();
+export const raceDebriefRequestSchema = z.object({ eventKey: eventKeySchema, timeZone: timeZoneSchema }).strict();
 
 export const afterRaceRequestSchema = z.object({ timeZone: timeZoneSchema }).strict();
 
@@ -529,9 +529,9 @@ export const nextGoalInputSchema = z.discriminatedUnion("choice", [
     eventKey: eventKeySchema,
     choice: z.literal("event"),
     event: groupEventInputSchema.refine((e) => !!(e.date ?? e.endDate), { message: "Add a date.", path: ["date"] }),
-    timeZone: timeZoneSchema.optional(),
+    timeZone: timeZoneSchema,
   }).strict(),
-  z.object({ eventKey: eventKeySchema, choice: z.literal("noEvent"), timeZone: timeZoneSchema.optional() }).strict(),
+  z.object({ eventKey: eventKeySchema, choice: z.literal("noEvent"), timeZone: timeZoneSchema }).strict(),
 ]);
 export type NextGoalInput = z.infer<typeof nextGoalInputSchema>;
 

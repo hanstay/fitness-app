@@ -88,11 +88,10 @@ const inFlight = (summary: DocumentSnapshot) =>
   isGenerationInFlight(summary.get("programGenerationStatus"), summary.get("programGenerationStartedAt")?.toDate?.() ?? null, Date.now());
 const hasAnswers = (status: unknown) => status === "answered" || status === "didNotRace";
 
-async function loadPlan(db: Firestore, uid: string, timeZone: string | undefined): Promise<Plan> {
+async function loadPlan(db: Firestore, uid: string, timeZone: string): Promise<Plan> {
   const [summary, user] = await Promise.all([db.doc(`users/${uid}/state/summary`).get(), db.doc(`users/${uid}`).get()]);
-  const zone = timeZone ?? validTimeZone(summary.get("timeZone"));
   const now = new Date();
-  const viewerToday = localDate(now, zone);
+  const viewerToday = localDate(now, timeZone);
   const groupId = summary.get("activeProgramSource") === "group" ? (summary.get("groupId") as string | undefined) : undefined;
   const group = groupId ? await db.doc(`groups/${groupId}`).get() : null;
   if (groupId && group?.exists && ((group.get("memberUids") ?? []) as string[]).includes(uid)) {
@@ -108,7 +107,7 @@ async function loadPlan(db: Firestore, uid: string, timeZone: string | undefined
       programId: program?.id ?? null,
       roadmap: program?.get("roadmap") ?? [],
       viewerToday,
-      planToday: localDate(now, validTimeZone(leaderSummary?.get("timeZone")) ?? zone),
+      planToday: localDate(now, validTimeZone(leaderSummary?.get("timeZone")) ?? timeZone),
     };
   }
   const programId = summary.get("currentProgramId") as string | undefined;
