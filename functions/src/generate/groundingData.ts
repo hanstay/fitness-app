@@ -76,7 +76,7 @@ function daysBetween(from: string, to: string): number {
   return Math.round((new Date(to).getTime() - new Date(from).getTime()) / DAY_MS);
 }
 
-function toStrengthSessions(docs: QueryDocumentSnapshot[]): StrengthSession[] {
+export function toStrengthSessions(docs: QueryDocumentSnapshot[]): StrengthSession[] {
   return docs.map((d) => {
     const data = d.data();
     return {
