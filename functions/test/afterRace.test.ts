@@ -11,13 +11,13 @@ const roadmapTo = (lastDay: string, recoveryDays: number | null = null) => [
   phase("Taper", addDays(lastDay, -14), lastDay),
   ...(recoveryDays ? [phase("Recover & Reset", addDays(lastDay, 1), addDays(lastDay, recoveryDays))] : []),
 ];
-const race = { name: "Singapore Half", date: "2026-11-29" };
+const race = { name: "City Half", date: "2026-11-29" };
 
 describe("eventKey", () => {
   it("is the start date and a short hash of the trimmed, lower-cased name", () => {
     const key = eventKey(race);
     expect(key).toMatch(/^2026-11-29_[0-9a-f]{10}$/);
-    expect(eventKey({ name: "  singapore HALF ", date: "2026-11-29" })).toBe(key);
+    expect(eventKey({ name: "  city HALF ", date: "2026-11-29" })).toBe(key);
   });
 
   it("uses the start date for a multi-day event, and the end date when there is no start", () => {
