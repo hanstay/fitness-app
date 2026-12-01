@@ -25,7 +25,7 @@ function bannerHtml(banner) {
 }
 
 function debriefCardHtml(card) {
-  return `<a class="item-card debrief-card" href="${esc(card.href)}">
+  return `<a class="item-card" href="${esc(card.href)}">
     <span class="item-info"><span class="item-title">${esc(card.text)}</span></span>
     <span class="item-val" aria-hidden="true">→</span></a>`;
 }
