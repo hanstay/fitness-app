@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   shortDate, eventDates, formatFinishTime, parseFinishTime, debriefFields, debriefAnswers,
-  afterRaceCards, debriefSections, debriefPageState, pastResultFor, pastEventLine,
+  afterRaceCards, basedOnLine, goalSaveFailure, debriefSections, debriefPageState, pastResultFor, pastEventLine,
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
 
@@ -127,21 +127,21 @@ describe("afterRaceCards: the banner", () => {
     expect(afterRaceCards(view()).banner).toBeNull();
   });
 
-  it("marks the race done when something was logged, naming whatever logged it", () => {
-    const { banner } = afterRaceCards(view({ banner: { kind: "done", sources: ["intervals.icu", "Hevy"] } }));
+  it("marks the race done when something was logged, naming what was logged", () => {
+    const { banner } = afterRaceCards(view({ banner: { kind: "done", sources: ["Activities", "Workouts"] } }));
     expect(banner).toEqual({
       kind: "done",
       title: "Hyrox Men's Doubles done",
-      meta: "Sun 29 Nov · logged from intervals.icu and Hevy",
+      meta: "Sun 29 Nov · activities and workouts logged",
       actions: [{ label: "Do your race debrief", href: "debrief.html", primary: true }],
     });
   });
 
-  it("names any number of sources", () => {
+  it("names any number of logged kinds", () => {
     const meta = (sources: string[]) => afterRaceCards(view({ banner: { kind: "done", sources } })).banner.meta;
     expect(meta([])).toBe("Sun 29 Nov");
-    expect(meta(["Strava"])).toBe("Sun 29 Nov · logged from Strava");
-    expect(meta(["A", "B", "C"])).toBe("Sun 29 Nov · logged from A, B and C");
+    expect(meta(["Workouts"])).toBe("Sun 29 Nov · workouts logged");
+    expect(meta(["Activities"])).toBe("Sun 29 Nov · activities logged");
   });
 
   it("asks how it went when nothing was logged, with a way to say you didn't race", () => {
@@ -185,7 +185,7 @@ describe("afterRaceCards: the next goal", () => {
       kind: "set",
       title: "Set the group's next goal",
       text: "Hyrox Men's Doubles is done. Your group is on a recovery week until 6 Dec. Choose what the next block trains for.",
-      picks: "Members said: Another event (2), Keep fit (0), Take a break (1)",
+      picks: "Group picks: Another event (2), Keep fit (0), Take a break (1)",
     });
   });
 
@@ -194,7 +194,7 @@ describe("afterRaceCards: the next goal", () => {
       role: "leader",
       nextGoal: { show: true, waiting: false, picks: { anotherEvent: 1, keepFit: 1, takeBreak: 0, noAnswer: 1 } },
     }));
-    expect(nextGoal.picks).toBe("Members said: Another event (1), Keep fit (1), Take a break (0), no answer yet (1)");
+    expect(nextGoal.picks).toBe("Group picks: Another event (1), Keep fit (1), Take a break (0), no answer yet (1)");
   });
 
   it("names no date before the recovery week is built", () => {
@@ -233,6 +233,42 @@ describe("afterRaceCards: the next goal", () => {
   it("shows nothing once a goal is set", () => {
     expect(afterRaceCards(view({ nextGoal: { show: false, waiting: false } })).nextGoal).toBeNull();
     expect(afterRaceCards(view({ role: "member", leaderName: "Hans", nextGoal: { show: false, waiting: false } })).nextGoal).toBeNull();
+  });
+});
+
+describe("basedOnLine", () => {
+  it("lists what the debrief rests on", () => {
+    expect(basedOnLine(["Your answers", "Event-day activities", "Training load"]))
+      .toBe("Based on: your answers, event-day activities, training load");
+  });
+
+  it("is empty with nothing to list", () => {
+    expect(basedOnLine([])).toBeNull();
+    expect(basedOnLine(undefined)).toBeNull();
+  });
+});
+
+describe("goalSaveFailure", () => {
+  const goalSaved = "Your plan is being updated right now. Your goal is saved. Try again once it's done to fit your easy days around it.";
+
+  it("keeps the server's words, and reloads when the goal is already saved", () => {
+    expect(goalSaveFailure({ code: "functions/failed-precondition", message: goalSaved })).toEqual({ message: goalSaved, saved: true });
+  });
+
+  it("shows validation and permission messages as they are", () => {
+    expect(goalSaveFailure({ code: "functions/invalid-argument", message: "Pick a date that's still ahead." }))
+      .toEqual({ message: "Pick a date that's still ahead.", saved: false });
+    expect(goalSaveFailure({ code: "functions/permission-denied", message: "Only your group's leader can set the group's next goal." }))
+      .toEqual({ message: "Only your group's leader can set the group's next goal.", saved: false });
+  });
+
+  it("does not call a missing race a saved goal", () => {
+    expect(goalSaveFailure({ code: "functions/failed-precondition", message: "This race isn't in your plan any more. Reload the page." }).saved)
+      .toBe(false);
+  });
+
+  it("falls back to plain words with no message", () => {
+    expect(goalSaveFailure(new Error("")).message).toBe("Couldn't save your next goal. Try again in a minute.");
   });
 });
 
