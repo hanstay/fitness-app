@@ -7,7 +7,6 @@ const RECENT_DEBRIEFS = 10;
 export const debriefRef = (db: Firestore, uid: string, key: string) => db.doc(`users/${uid}/raceDebriefs/${key}`);
 export const afterRaceRef = (db: Firestore, groupId: string, key: string) => db.doc(`groups/${groupId}/afterRace/${key}`);
 
-/** Whose debriefs a plan reads: `uid` is the athlete, or a group's leader, whose coach findings the group's plan uses. */
 export interface DebriefScope {
   uid: string;
   groupId: string | null;
@@ -19,7 +18,6 @@ export const soloScope = (uid: string): DebriefScope => ({ uid, groupId: null, m
 const inScope = (scope: DebriefScope, doc: DocumentSnapshot) =>
   doc.exists && (!scope.groupId || doc.get("groupId") === scope.groupId);
 
-/** The answers given for the event, or null when nobody in scope has a debrief for it. */
 export async function debriefAnswers(db: Firestore, scope: DebriefScope, key: string): Promise<RaceDebriefAnswers[] | null> {
   const docs = (await db.getAll(...scope.memberUids.map((m) => debriefRef(db, m, key)))).filter((d) => inScope(scope, d));
   if (!docs.length) return null;

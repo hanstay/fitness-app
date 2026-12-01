@@ -162,7 +162,6 @@ export function plannedRecovery(params: RecoveryParams): RecoveryRecord {
   return recoveryFrom(params).record;
 }
 
-/** The first Recover & Reset build's length, or null when the answers leave none of it from today on. */
 export function firstRecovery(params: Omit<RecoveryParams, "phaseEnd" | "stored"> & { baseDays: number }): RecoveryRecord | null {
   const { baseDays, ...rest } = params;
   const { record, reachesToday } = recoveryFrom({ ...rest, phaseEnd: addDays(params.lastDay, baseDays), stored: null });
@@ -195,7 +194,6 @@ export function afterRaceBrief(params: { eventName: string; coach: CoachLimiter 
   ].join("\n");
 }
 
-/** The last day of the event whose Recover & Reset phase (at phaseIndex) has ended by today, else null. */
 export function endedRecoveryLastDay(
   roadmap: RoadmapPhaseForDecision[] | null | undefined,
   phaseIndex: number | null,
