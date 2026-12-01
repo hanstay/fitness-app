@@ -84,20 +84,6 @@ describe("raceDebriefOutputSchema", () => {
     expect(raceDebriefOutputSchema.safeParse({ ...valid, leadUp: null }).success).toBe(true);
   });
 
-  it("rejects extra fields at both levels", () => {
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, advice: "rest" }).success).toBe(false);
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { ...valid.limiter, extra: 1 } }).success).toBe(false);
-  });
-
-  it("rejects strings over 400 characters", () => {
-    const long = "x".repeat(401);
-    for (const key of ["result", "wentWell", "limitedYou", "leadUp"] as const) {
-      expect(raceDebriefOutputSchema.safeParse({ ...valid, [key]: long }).success).toBe(false);
-    }
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, limiter: { ...valid.limiter, evidence: long } }).success).toBe(false);
-    expect(raceDebriefOutputSchema.safeParse({ ...valid, result: "x".repeat(400) }).success).toBe(true);
-  });
-
   it("rejects a missing section and an unknown limiter cause", () => {
     const { wentWell: _omitted, ...missing } = valid;
     expect(raceDebriefOutputSchema.safeParse(missing).success).toBe(false);

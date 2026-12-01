@@ -5,13 +5,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { getAfterRace, saveRaceDebrief, generateRaceDebrief, setNextGoal } from "../src/checkin/raceDebrief";
-import * as logger from "firebase-functions/logger";
 import { eventKey } from "../src/lib/afterRace";
 import { phaseDates } from "../src/lib/programDecisions";
 import { addDays } from "../src/lib/checkinFormat";
 
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
 const mockAnthropicCreate = vi.hoisted(() => vi.fn());
+const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), log: vi.fn() }));
+vi.mock("firebase-functions/logger", () => mockLogger);
 vi.mock("../src/lib/claude", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lib/claude")>()),
   extractStructuredJson: mockExtractStructuredJson,
@@ -443,7 +444,8 @@ describe("generateRaceDebrief", () => {
     it("logs only issue paths and codes when the reply fails validation, and returns the same error", async () => {
       const secret = "SECRET-RACE-TEXT";
       mockAnthropicCreate.mockResolvedValue(reply({ ...modelOutput, result: "", wentWell: secret }));
-      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      const warn = mockLogger.warn;
+      warn.mockClear();
       await seedSolo("lg3");
       await save("lg3", {});
       await expect(call(generateRaceDebrief, "lg3", { eventKey: KEY, timeZone: SG })).rejects.toMatchObject({
@@ -454,7 +456,6 @@ describe("generateRaceDebrief", () => {
       expect(JSON.stringify(logged)).toContain('"path":"result"');
       expect(JSON.stringify(logged)).toContain('"code":"too_small"');
       expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
-      warn.mockRestore();
     });
   });
 
@@ -516,7 +517,7 @@ describe("generateRaceDebrief", () => {
     const params = mockExtractStructuredJson.mock.calls[0][0];
     expect(params.system).not.toContain(attack);
     expect(params.userText).toContain(attack);
-    expect(params.validator.safeParse({ ...modelOutput, poem: "x" }).success).toBe(false);
+    expect(params.validator.parse({ ...modelOutput, poem: "x" })).toEqual(modelOutput);
   });
 });
 

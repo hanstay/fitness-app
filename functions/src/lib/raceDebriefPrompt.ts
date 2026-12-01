@@ -42,10 +42,10 @@ Sections, always the same:
 - wentWell: one thing that went well.
 - limitedYou: what held them back, in plain words.
 - leadUp: how the weeks before set the event up. Use null when the LEAD-UP block says there is not enough data (under two weeks).
-- limiter: for the coach only, never shown to the athlete. Diagnose the main cause (fitness, fatigue, pacing, strength, technique, injury, or unclear when the data can't tell) and give the evidence from the data. Put the diagnosis here, not in the athlete's sections.
+- limiter: for the coach only, never shown to the athlete. Diagnose the main cause (fitness, fatigue, pacing, strength, technique, injury, or unclear when the data can't tell) and give the evidence from the data in under 120 words. Put the diagnosis here, not in the athlete's sections.
 
 Rules for the athlete's sections:
-- 1-2 short, plain sentences each. No jargon or abbreviations (no CTL, ATL, TSB, HRV, zones).
+- 1-2 short, plain sentences each, under 40 words per section. No jargon or abbreviations (no CTL, ATL, TSB, HRV, zones).
 - Never blame the athlete or say what they should have done. Describe what happened.
 - Use numbers only when they appear in the data or answers. Never invent a time, pace, distance or heart rate.
 - Do not grade race week against a taper; an easy race week is normal.
