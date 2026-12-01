@@ -13,7 +13,8 @@ import {
 } from "../lib/programDecisions";
 import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
 import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
-import { planRecovery, recoveryForDecision } from "./recoveryPlan";
+import { StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek } from "../lib/easyDays";
+import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { mergeUpdatedWeek, normalizeWeek } from "../lib/programMerge";
 import { gatherGroundingData } from "./groundingData";
 import { runGenerateGroupProgram } from "./groupProgram";
@@ -295,6 +296,8 @@ interface WrittenProgram {
   feedbackResponses?: FeedbackResponses;
   keptSwaps: SwapRecord[];
   inputsReadAt?: Timestamp;
+  easyDays?: StoredEasyDays | null;
+  dormantSwaps?: SwapRecord[];
 }
 
 export interface GenerateProgramOptions {
@@ -396,6 +399,17 @@ export async function runGenerateProgram(
   const coachWrittenProgram = async (): Promise<WrittenProgram> => {
     const targetEvents = upcomingEvents(athlete.events, today);
     const pastEventsText = formatPastEvents(pastEvents(athlete.events, today), athlete.goal);
+    const easyPlan = await planEasyDays(db, uid, activeProgram?.roadmap, athlete.events, today, activeProgram?.easyDays);
+    const easySchedule = {
+      daysPerWeek: athlete.training_days_per_week,
+      sessionLengthMinutes: athlete.session_length_minutes,
+      fixedSessions: athlete.fixed_sessions,
+    };
+    const carried = existingWeek && decision.mode === "incremental"
+      ? easyDaysWeek(existingWeek, activeProgram!.easyDays, easyPlan, easySchedule)
+      : null;
+    const currentWeek = carried?.week ?? existingWeek;
+    const dormantSwaps = storedSwaps.filter((s) => carried?.easyDays?.weekdays.includes(s.day));
 
     // Data stored after this wasn't read, so it's still new to the check-in
     // even though the program commits later (see public/js/plan-update-readiness.js).
@@ -452,6 +466,7 @@ export async function runGenerateProgram(
       `Target events:`,
       eventLines,
       ...(pastEventsText ? [pastEventsText] : []),
+      ...(easyPlan ? [``, easyDaysPromptText(easyPlan)] : []),
       ``,
       freshnessBlock,
       ``,
@@ -486,7 +501,7 @@ export async function runGenerateProgram(
     const workingAround = new Set(notes.filter((n) => n.status !== "resolved").map((n) => n.id));
     const resolvedNotes = new Set(notes.filter((n) => n.status === "resolved").map((n) => n.id));
     const settledSwaps = existingWeek && (decision.mode === "incremental" || decision.mode === "rebuild")
-      ? settleSwapsForUpdate(existingWeek.sessions, storedSwaps, workingAround)
+      ? settleSwapsForUpdate(currentWeek!.sessions, storedSwaps.filter((s) => !dormantSwaps.includes(s)), workingAround)
       : { sessions: existingWeek?.sessions ?? [], kept: [] as SwapRecord[] };
     // A swap made for pain that's now better isn't one to insist on.
     const feedbackText = [
@@ -552,7 +567,7 @@ export async function runGenerateProgram(
           `Athlete profile:\n${profileText}`,
           ``,
           `Existing current week (adjust this, don't replace the surrounding plan):`,
-          `weeklyStructure: ${JSON.stringify(existingWeek!.weeklyStructure)}`,
+          `weeklyStructure: ${JSON.stringify(currentWeek!.weeklyStructure)}`,
           `sessions: ${JSON.stringify(settledSwaps.sessions)}`,
           ...(feedbackText ? [``, feedbackText] : []),
           ``,
@@ -590,13 +605,17 @@ export async function runGenerateProgram(
       }
       mergedProgram = parsed.data;
     }
-    return { program: mergedProgram, changeSummary, notes, feedbackResponses, keptSwaps: settledSwaps.kept, inputsReadAt };
+    const { week: program, easyDays } = easyDaysWeek(mergedProgram, carried?.easyDays, easyPlan, easySchedule);
+    if (easyDays) changeSummary = [easyDaysChangeSummary(easyDays), ...(changeSummary ?? [])];
+    return {
+      program, changeSummary, notes, feedbackResponses, keptSwaps: settledSwaps.kept, inputsReadAt, easyDays, dormantSwaps,
+    };
   };
 
   const written = decision.mode === "recover" ? recoveryWrittenProgram() : await coachWrittenProgram();
   const { program: mergedProgram, changeSummary, notes } = written;
 
-  const swaps = swapsStillInWeek(mergedProgram.sessions, written.keptSwaps);
+  const swaps = [...swapsStillInWeek(mergedProgram.sessions, written.keptSwaps), ...(written.dormantSwaps ?? [])];
   const { settlements, stored: answeredFeedback } = settleNotes(notes, written.feedbackResponses);
 
   const newRef = db.collection(`users/${uid}/programs`).doc();
@@ -631,6 +650,7 @@ export async function runGenerateProgram(
       swaps,
       profileSnapshot: athlete,
       ...(written.inputsReadAt ? { inputsReadAt: written.inputsReadAt } : {}),
+      ...(written.easyDays ? { easyDays: written.easyDays } : {}),
       // Where this program is in its periodization. A weekly update or rebuilt
       // week carries both forward unchanged (so the block's age isn't reset
       // every week); moving to a new phase or a redesign starts a new block today.

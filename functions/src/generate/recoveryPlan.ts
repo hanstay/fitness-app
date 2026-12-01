@@ -1,24 +1,41 @@
 import { Firestore } from "firebase-admin/firestore";
 import { passedEventToRecoverFrom, RoadmapPhaseForDecision } from "../lib/programDecisions";
-import { DatedEvent, upcomingEvents } from "../lib/eventReconciliation";
+import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "../lib/eventReconciliation";
+import { addDays, daysBetween } from "../lib/checkinFormat";
 import {
-  RecoveryEvent, StoredActivity, eventActivity, lastEventDay, recoveryLengthDays, recoveryLengthInput,
+  MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, RecoveryEvent, StoredActivity, daysBeforeNextEventLeadUp, eventActivity, lastEventDay, recoveryLengthDays,
+  recoveryLengthInput,
 } from "../lib/recovery";
+import { EasyDaysPlan, EasyWindow, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
+
+type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
 
 export interface PlannedRecovery {
   event: RecoveryEvent;
   days: number;
 }
 
-export async function planRecovery(
+function nextEventDateFrom(events: PlanEvent[] | null | undefined, today: string): string | null {
+  return upcomingEvents(events, today)
+    .map((e) => e.date)
+    .filter((d): d is string => !!d)
+    .sort()[0] ?? null;
+}
+
+function windowBeforeNextEvent(window: EasyWindow, lastDay: string, nextEventDate: string | null): EasyWindow | null {
+  if (!nextEventDate) return window;
+  const cap = addDays(lastDay, daysBeforeNextEventLeadUp(daysBetween(lastDay, nextEventDate)));
+  const end = window.end < cap ? window.end : cap;
+  return end >= window.start ? { start: window.start, end } : null;
+}
+
+async function recoveryAfter(
   db: Firestore,
   uid: string,
-  roadmap: RoadmapPhaseForDecision[] | null | undefined,
-  events: Array<DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">> | null | undefined,
+  passed: PlanEvent,
+  events: PlanEvent[] | null | undefined,
   today: string
-): Promise<PlannedRecovery | null> {
-  const passed = passedEventToRecoverFrom(roadmap, events, today);
-  if (!passed) return null;
+): Promise<PlannedRecovery> {
   const event = { ...passed, date: passed.date ?? (passed.endDate as string) };
   const [activitiesSnap, summarySnap] = await Promise.all([
     db.collection(`users/${uid}/activities`)
@@ -27,10 +44,7 @@ export async function planRecovery(
     db.doc(`users/${uid}/state/summary`).get(),
   ]);
   const activities = activitiesSnap?.docs.map((d) => d.data() as StoredActivity) ?? [];
-  const nextEventDate = upcomingEvents(events, today)
-    .map((e) => e.date)
-    .filter((d): d is string => !!d)
-    .sort()[0] ?? null;
+  const nextEventDate = nextEventDateFrom(events, today);
   const days = recoveryLengthDays(recoveryLengthInput({
     event,
     activity: eventActivity(activities, event),
@@ -40,6 +54,45 @@ export async function planRecovery(
   return { event, days };
 }
 
+export async function planRecovery(
+  db: Firestore,
+  uid: string,
+  roadmap: RoadmapPhaseForDecision[] | null | undefined,
+  events: PlanEvent[] | null | undefined,
+  today: string
+): Promise<PlannedRecovery | null> {
+  const passed = passedEventToRecoverFrom(roadmap, events, today);
+  return passed ? recoveryAfter(db, uid, passed, events, today) : null;
+}
+
 export function recoveryForDecision(recovery: PlannedRecovery | null): { lastEventDay: string; days: number } | null {
   return recovery && { lastEventDay: lastEventDay(recovery.event), days: recovery.days };
+}
+
+export async function planEasyDays(
+  db: Firestore,
+  uid: string,
+  roadmap: RoadmapPhaseForDecision[] | null | undefined,
+  events: PlanEvent[] | null | undefined,
+  today: string,
+  stored: StoredEasyDays | null | undefined
+): Promise<EasyDaysPlan | null> {
+  const recovering = passedEventToRecoverFrom(roadmap, events, today);
+  const upcomingDays = upcomingEvents(events, today).map((e) => e.date ?? lastDayOf(e)).filter((d): d is string => !!d);
+  const isTuneUp = (e: PlanEvent) => {
+    const lastDay = lastDayOf(e) as string;
+    return e !== recovering &&
+      addDays(lastDay, MAX_RECOVERY_DAYS) >= today &&
+      upcomingDays.some((d) => d > lastDay) &&
+      !(roadmap ?? []).some((p) => p.phase === RECOVERY_PHASE_NAME && p.startDate === addDays(lastDay, 1));
+  };
+  const tuneUp = pastEvents(events, today)
+    .filter(isTuneUp)
+    .reduce<PlanEvent | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
+  if (!tuneUp) return null;
+  const event = { name: tuneUp.name, date: tuneUp.date ?? (tuneUp.endDate as string) };
+  const window = sameEasyEvent(stored, event)
+    ? windowBeforeNextEvent(stored!.window, lastDayOf(tuneUp) as string, nextEventDateFrom(events, today))
+    : easyWindow(lastDayOf(tuneUp) as string, (await recoveryAfter(db, uid, tuneUp, events, today)).days);
+  return easyDaysPlan(event, window, today);
 }

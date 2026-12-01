@@ -5,6 +5,10 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { moveProgramDay } from "../src/feedback/moveDay";
+import { moveWeekDays, type DayMoves } from "../src/lib/moveDay";
+import { WEEKDAYS } from "../src/lib/days";
+import type { Week } from "../src/lib/recovery";
+import { easyDaysPlan, easyDaysWeek } from "../src/lib/easyDays";
 
 const db = getTestDb();
 
@@ -12,8 +16,8 @@ type Callable = { run(req: unknown): Promise<unknown> };
 const call = (uid: string, data: unknown) => (moveProgramDay as unknown as Callable).run({ auth: { uid }, data });
 
 const ex = (name: string) => ({ name, sets: 3, reps: "8", rir: "2", rest_seconds: 90, load_note: null, substitution_note: null });
-const week = () => ({
-  weeklyStructure: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => ({
+const week = (): Week => ({
+  weeklyStructure: WEEKDAYS.map((day) => ({
     day, focus: day === "Monday" ? "Lower" : day === "Thursday" ? "Upper" : "Rest", note: null,
   })),
   sessions: [
@@ -22,6 +26,13 @@ const week = () => ({
   ],
 });
 const days = (sessions: Array<{ day: string }>) => sessions.map((s) => s.day);
+const easySchedule = { daysPerWeek: 2, sessionLengthMinutes: 45, fixedSessions: [{ day: "Sat", activity: "Hyrox class" }] };
+const withEasyWindow = (start: string, end: string) =>
+  easyDaysWeek(week(), null, easyDaysPlan({ name: "Half", date: "2026-11-29" }, { start, end }, "2026-11-30"), easySchedule);
+const restored = (program: FirebaseFirestore.DocumentData) => {
+  const { weeklyStructure, sessions } = easyDaysWeek(program as ReturnType<typeof week>, program.easyDays, null, easySchedule).week;
+  return { weeklyStructure, sessions };
+};
 
 async function seedPersonal(uid: string, { athlete = {}, summary = {} }: { athlete?: object; summary?: object } = {}) {
   const ref = db.collection(`users/${uid}/programs`).doc();
@@ -57,7 +68,7 @@ beforeEach(async () => {
 });
 
 // Monday's session dragged to Wednesday: Tuesday and Wednesday shift up a day.
-const mondayToWednesday = { Monday: "Wednesday", Tuesday: "Monday", Wednesday: "Tuesday" };
+const mondayToWednesday: DayMoves = { Monday: "Wednesday", Tuesday: "Monday", Wednesday: "Tuesday" };
 
 describe("moveProgramDay on a personal plan", () => {
   it("moves the day's sessions, swaps and waiting notes", async () => {
@@ -74,6 +85,23 @@ describe("moveProgramDay on a personal plan", () => {
     expect(program.weekEditedAt).toBeInstanceOf(Timestamp);
     expect((await waiting.get()).get("day")).toBe("Wednesday");
     expect((await used.get()).get("day")).toBe("Monday");
+  });
+
+  it("moves the easy days and the coach's sessions kept under them, so they come back on the moved day", async () => {
+    const ref = await seedPersonal("p7");
+    const easy = withEasyWindow("2026-11-30", "2026-12-01");
+    await ref.update({ ...easy.week, easyDays: easy.easyDays });
+
+    await call("p7", { programId: ref.id, moves: mondayToWednesday });
+
+    const program = (await ref.get()).data()!;
+    expect(program.sessions.map((s: { day: string; label: string }) => [s.day, s.label])).toEqual([
+      ["Wednesday", "Easy aerobic + mobility"],
+      ["Thursday", "Upper"],
+    ]);
+    expect(program.easyDays.weekdays).toEqual(["Monday", "Wednesday"]);
+    expect(program.easyDays.replaced.sessions).toEqual([{ ...week().sessions[0], day: "Wednesday" }]);
+    expect(restored(program)).toEqual(moveWeekDays(week(), mondayToWednesday));
   });
 
   it("still takes the older two-day swap from a cached page", async () => {
@@ -120,6 +148,24 @@ describe("moveProgramDay on a group plan", () => {
       expect(loads.map((l: { day: string }) => l.day)).toEqual(["Thursday", "Friday"]);
     }
     expect((await note.get()).get("day")).toBe("Friday");
+  });
+
+  it("moves the shared week's easy days and the coach's sessions kept under them, so they come back on the moved day", async () => {
+    const ref = await seedGroup();
+    const easy = withEasyWindow("2026-12-03", "2026-12-04");
+    await ref.update({ ...easy.week, easyDays: easy.easyDays });
+    const moves: DayMoves = { Monday: "Thursday", Thursday: "Friday", Friday: "Monday" };
+
+    await call("lead", { programId: ref.id, moves });
+
+    const program = (await ref.get()).data()!;
+    expect(program.sessions.map((s: { day: string; label: string }) => [s.day, s.label])).toEqual([
+      ["Thursday", "Lower"],
+      ["Friday", "Easy aerobic + mobility"],
+    ]);
+    expect(program.easyDays.weekdays).toEqual(["Monday", "Friday"]);
+    expect(program.easyDays.replaced.sessions).toEqual([{ ...week().sessions[1], day: "Friday" }]);
+    expect(restored(program)).toEqual(moveWeekDays(week(), moves));
   });
 
   it("refuses a member who isn't the leader, a fixed session's day, and a member's running update", async () => {

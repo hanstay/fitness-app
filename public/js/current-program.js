@@ -41,7 +41,8 @@ export const sessionsOn = (program, day) =>
 // by day + exercise name + occurrence order (the Nth "Running" on a day gets
 // the Nth "Running" load, across all of that day's sessions) — mirrors
 // functions/src/lib/sessionLoads.ts.
-function applySessionLoads(sessions, sessionLoads) {
+function applySessionLoads(sessions, sessionLoads, skipDays = []) {
+  const skipped = new Set(skipDays.map(dayKey));
   const loadsByDay = new Map();
   for (const day of sessionLoads || []) {
     const loads = loadsByDay.get(dayKey(day.day)) ?? { byName: new Map(), seen: new Map() };
@@ -50,7 +51,7 @@ function applySessionLoads(sessions, sessionLoads) {
   }
   return (sessions || []).map((session) => {
     const loads = loadsByDay.get(dayKey(session.day));
-    if (!loads) return session;
+    if (!loads || skipped.has(dayKey(session.day))) return session;
     return {
       ...session,
       exercises: (session.exercises || []).map((ex) => {
@@ -86,7 +87,7 @@ export async function loadCurrentProgram(uid, summary) {
     const plan = groupPlan(sharedDoc.id, member, feedbackSnap.exists() ? feedbackSnap.data() : null);
     return {
       ...shared,
-      sessions: applySessionLoads(shared.sessions, member?.sessionLoads),
+      sessions: applySessionLoads(shared.sessions, member?.sessionLoads, Array.isArray(shared.easyDays?.weekdays) ? shared.easyDays.weekdays : []),
       currentState: member?.currentState ?? null,
       coachNotes: member?.coachNotes ?? null,
       sportNotes: member?.sportNotes ?? null,

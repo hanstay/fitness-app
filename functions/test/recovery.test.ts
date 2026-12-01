@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
+  withEasyDays, type Week,
 } from "../src/lib/recovery";
+import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays } from "../src/lib/easyDays";
 import { programSchema } from "../src/lib/schemas";
 
 describe("recoveryLengthDays", () => {
@@ -215,5 +217,193 @@ describe("recoveryProgram", () => {
       schedule: { daysPerWeek: 3 },
     });
     expect(program.roadmap[1]).toMatchObject({ startDate: "2026-11-23", endDate: "2026-12-13" });
+  });
+});
+
+describe("easy days after a tune-up", () => {
+  const exercise = { name: "Squat", sets: 5, reps: "5", rir: "2", rest_seconds: 180, load_note: "100kg", substitution_note: null };
+  const coachWeek: Week = {
+    weeklyStructure: [
+      { day: "Monday", focus: "Intervals", note: null },
+      { day: "Tuesday", focus: "Lower", note: null },
+      { day: "Wednesday", focus: "Rest", note: null },
+      { day: "Thursday", focus: "Upper", note: null },
+      { day: "Friday", focus: "Rest", note: null },
+      { day: "Saturday", focus: "Long run", note: null },
+      { day: "Sunday", focus: "Rest", note: null },
+    ],
+    sessions: (["Monday", "Tuesday", "Thursday", "Saturday"] as const).map((day) => ({ day, label: `${day} hard`, focus_note: null, exercises: [exercise] })),
+  };
+
+  it("spans the days after the event's last day for its recovery length, and none with no room", () => {
+    expect(easyWindow("2026-10-25", 9)).toEqual({ start: "2026-10-26", end: "2026-11-03" });
+    expect(easyWindow("2026-10-25", 0)).toBeNull();
+  });
+
+  it("takes only the window's dates within the seven days from the week's start", () => {
+    const window = { start: "2026-10-26", end: "2026-11-03" };
+    const half = { name: "Half", date: "2026-10-25" };
+    expect(easyDaysPlan(half, window, "2026-10-30")?.dates).toEqual(["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]);
+    expect(easyDaysPlan(half, window, "2026-10-30")?.weekdays).toEqual(["Monday", "Tuesday", "Friday", "Saturday", "Sunday"]);
+    expect(easyDaysPlan(half, window, "2026-11-04")).toBeNull();
+  });
+
+  it("replaces training on the easy days, keeps fixed sessions easy, and leaves the other days as the coach wrote them", () => {
+    const week = withEasyDays(coachWeek, ["Monday", "Tuesday", "Wednesday"], {
+      daysPerWeek: 4, sessionLengthMinutes: 60, fixedSessions: [{ day: "Tue", activity: "Hyrox class" }],
+    });
+    expect(week.sessions.map((s) => [s.day, s.label])).toEqual([
+      ["Monday", "Easy aerobic + mobility"],
+      ["Tuesday", "Hyrox class (easy)"],
+      ["Thursday", "Thursday hard"],
+      ["Saturday", "Saturday hard"],
+    ]);
+    expect(week.weeklyStructure.map((d) => d.focus)).toEqual([
+      "Easy aerobic + mobility", "Hyrox class (easy)", "Rest", "Upper", "Rest", "Long run", "Rest",
+    ]);
+    expect(programSchema.shape.sessions.safeParse(week.sessions).success).toBe(true);
+  });
+
+  it.each([
+    ["no replaced week", { replaced: undefined }],
+    ["no replaced sessions", { replaced: { weeklyStructure: [] } }],
+    ["replaced sessions that are not a list", { replaced: { weeklyStructure: [], sessions: "Monday hard" } }],
+    ["no replaced structure", { replaced: { sessions: [] } }],
+    ["weekdays that are not a list", { weekdays: "Monday" }],
+    ["no window", { window: undefined }],
+  ])("treats a stored record with %s as absent instead of throwing", (_, damage) => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const half = { name: "Half", date: "2026-10-25" };
+    const entered = easyDaysWeek(coachWeek, null, easyDaysPlan(half, { start: "2026-10-26", end: "2026-10-28" }, "2026-10-26"), schedule);
+    const damaged = { ...entered.easyDays, ...damage } as never;
+
+    expect(usableEasyDays(damaged)).toBeNull();
+    expect(weekWithoutEasyDays(entered.week, damaged)).toEqual(entered.week);
+    expect(sameEasyDays(damaged, null)).toBe(true);
+    expect(easyDaysWeek(entered.week, damaged, null, schedule)).toEqual({ week: entered.week, easyDays: null });
+    const again = easyDaysWeek(coachWeek, damaged, easyDaysPlan(half, { start: "2026-10-26", end: "2026-10-28" }, "2026-10-26"), schedule);
+    expect(again).toEqual(entered);
+  });
+
+  it("summarises the window in neutral words", () => {
+    expect(easyDaysChangeSummary({ eventName: "Half Marathon", window: { start: "2026-12-01", end: "2026-12-10" } }))
+      .toBe("Easy days after Half Marathon, until Thu 10 Dec.");
+  });
+
+  it("keeps the coach's days to put back, and puts each back in code as it leaves the window", () => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const half = { name: "Half", date: "2026-10-25" };
+    const window = { start: "2026-10-26", end: "2026-10-28" };
+    const running = { pacesNote: "Easy 6:00/km.", sessions: [] };
+    const first = easyDaysWeek({ ...coachWeek, running }, null, easyDaysPlan(half, window, "2026-10-26"), schedule);
+    expect(first.easyDays?.weekdays).toEqual(["Monday", "Tuesday", "Wednesday"]);
+    expect(first.week.running?.pacesNote).toBe("Easy days after Half, until Wed 28 Oct. Zone 1–2, conversational effort. Keep it easy.\nEasy 6:00/km.");
+    expect(weekWithoutEasyDays(first.week, first.easyDays).sessions).toEqual(coachWeek.sessions);
+
+    const second = easyDaysWeek(first.week, first.easyDays, easyDaysPlan(half, window, "2026-10-28"), schedule);
+    expect(second.easyDays?.weekdays).toEqual(["Wednesday"]);
+    expect(second.week.sessions.map((s) => s.label)).toEqual(["Monday hard", "Tuesday hard", "Thursday hard", "Saturday hard"]);
+
+    const after = easyDaysWeek(second.week, second.easyDays, null, schedule);
+    expect(after.easyDays).toBeNull();
+    expect(after.week).toEqual({ ...coachWeek, running });
+  });
+
+  it.each([
+    ["a window over the whole week maps all seven days", { start: "2026-10-20", end: "2026-11-10" }, "2026-10-26",
+      ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"],
+      ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]],
+    ["a window starting on the seventh day takes that day", { start: "2026-11-01", end: "2026-11-12" }, "2026-10-26",
+      ["2026-11-01"], ["Sunday"]],
+    ["a window ending on the seventh day takes every day up to it", { start: "2026-10-28", end: "2026-11-01" }, "2026-10-26",
+      ["2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"], ["Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]],
+    ["a window from Thursday to next Tuesday wraps across the week end", { start: "2026-10-27", end: "2026-11-03" }, "2026-10-29",
+      ["2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"],
+      ["Monday", "Tuesday", "Thursday", "Friday", "Saturday", "Sunday"]],
+  ])("%s", (_, window, weekStart, dates, weekdays) => {
+    const plan = easyDaysPlan({ name: "Half", date: "2026-10-25" }, window, weekStart);
+    expect(plan?.dates).toEqual(dates);
+    expect(plan?.weekdays).toEqual(weekdays);
+  });
+
+  it.each([
+    ["ends the day before the week starts", { start: "2026-10-20", end: "2026-10-25" }],
+    ["starts the day after the seventh day", { start: "2026-11-02", end: "2026-11-05" }],
+  ])("has no easy days for a window that %s", (_, window) => {
+    expect(easyDaysPlan({ name: "Half", date: "2026-10-25" }, window, "2026-10-26")).toBeNull();
+  });
+
+  it("makes a fixed session easy on a day the coach left as rest, and puts the rest day back after", () => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60, fixedSessions: [{ day: "Wed", activity: "Hyrox class" }] };
+    const window = { start: "2026-10-28", end: "2026-10-30" };
+    const entered = easyDaysWeek(coachWeek, null, easyDaysPlan({ name: "Half", date: "2026-10-27" }, window, "2026-10-26"), schedule);
+    expect(entered.week.sessions.map((s) => [s.day, s.label])).toEqual([
+      ["Monday", "Monday hard"],
+      ["Tuesday", "Tuesday hard"],
+      ["Wednesday", "Hyrox class (easy)"],
+      ["Thursday", "Easy aerobic + mobility"],
+      ["Saturday", "Saturday hard"],
+    ]);
+    expect(entered.week.sessions[2].exercises).toEqual([expect.objectContaining({ name: "Hyrox class", reps: "60 min" })]);
+    expect(entered.week.weeklyStructure.slice(2, 5)).toEqual([
+      { day: "Wednesday", focus: "Hyrox class (easy)", note: "Your regular session, kept easy." },
+      { day: "Thursday", focus: "Easy aerobic + mobility", note: "Zone 1–2, conversational effort. Keep it easy." },
+      { day: "Friday", focus: "Rest", note: null },
+    ]);
+    expect(easyDaysWeek(entered.week, entered.easyDays, null, schedule).week).toEqual(coachWeek);
+  });
+
+  describe("easyDaysWeek as the window moves through the week", () => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const half = { name: "Half", date: "2026-10-25" };
+    const halfWindow = { start: "2026-10-26", end: "2026-10-29" };
+    const entered = easyDaysWeek(coachWeek, null, easyDaysPlan(half, halfWindow, "2026-10-26"), schedule);
+    const noWednesday = { ...coachWeek, weeklyStructure: coachWeek.weeklyStructure.filter((d) => d.day !== "Wednesday") };
+
+    it.each([
+      ["entering the window lays easy sessions on its training days and keeps the coach's to put back", {
+        week: coachWeek, stored: null, plan: easyDaysPlan(half, halfWindow, "2026-10-26"),
+        event: "Half", weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday"],
+        sessions: ["Easy aerobic + mobility", "Mobility + light technique", "Easy aerobic + mobility", "Saturday hard"],
+        replaced: ["Monday hard", "Tuesday hard", "Thursday hard"],
+      }],
+      ["partly leaving the window puts back the days that left and keeps the rest easy", {
+        week: entered.week, stored: entered.easyDays, plan: easyDaysPlan(half, halfWindow, "2026-10-28"),
+        event: "Half", weekdays: ["Wednesday", "Thursday"],
+        sessions: ["Monday hard", "Tuesday hard", "Easy aerobic + mobility", "Saturday hard"],
+        replaced: ["Thursday hard"],
+      }],
+      ["fully leaving the window puts every day back and stores nothing", {
+        week: entered.week, stored: entered.easyDays, plan: easyDaysPlan(half, halfWindow, "2026-10-30"),
+        event: null, weekdays: null,
+        sessions: ["Monday hard", "Tuesday hard", "Thursday hard", "Saturday hard"],
+        replaced: null,
+      }],
+      ["a record for another event puts its days back and keeps only the coach's sessions for the new event", {
+        week: entered.week, stored: entered.easyDays,
+        plan: easyDaysPlan({ name: "10k", date: "2026-10-27" }, { start: "2026-10-28", end: "2026-10-31" }, "2026-10-28"),
+        event: "10k", weekdays: ["Wednesday", "Thursday", "Friday", "Saturday"],
+        sessions: ["Monday hard", "Tuesday hard", "Easy aerobic + mobility", "Mobility + light technique"],
+        replaced: ["Thursday hard", "Saturday hard"],
+      }],
+    ])("%s", (_, { week, stored, plan, event, weekdays, sessions, replaced }) => {
+      const result = easyDaysWeek(week, stored, plan, schedule);
+      expect(result.easyDays?.eventName ?? null).toBe(event);
+      expect(result.easyDays?.weekdays ?? null).toEqual(weekdays);
+      expect(result.week.sessions.map((s) => s.label)).toEqual(sessions);
+      expect(result.easyDays?.replaced.sessions.map((s) => s.label) ?? null).toEqual(replaced);
+      expect(weekWithoutEasyDays(result.week, result.easyDays)).toEqual(coachWeek);
+    });
+
+    it("leaves a day missing from the coach's week missing, in the window and after it", () => {
+      const inside = easyDaysWeek(noWednesday, null, easyDaysPlan(half, halfWindow, "2026-10-26"), schedule);
+      expect(inside.easyDays?.weekdays).toContain("Wednesday");
+      expect(inside.easyDays?.replaced.weeklyStructure.map((d) => d.day)).toEqual(["Monday", "Tuesday", "Thursday"]);
+      expect(inside.week.weeklyStructure.map((d) => d.day)).not.toContain("Wednesday");
+      expect(inside.week.sessions.map((s) => s.day)).not.toContain("Wednesday");
+
+      const after = easyDaysWeek(inside.week, inside.easyDays, null, schedule);
+      expect(after.week).toEqual(noWednesday);
+    });
   });
 });

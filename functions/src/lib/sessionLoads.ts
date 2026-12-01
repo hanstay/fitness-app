@@ -13,8 +13,13 @@ import { normalizeDay } from "./days";
 // sessions (one loads entry each, or one for both) matches in order too.
 // Days are compared as weekdays: a group program saved before day names
 // were fixed can say "Mon" where its newer loads say "Monday".
-export function applySessionLoads(sessions: SessionOutput[], sessionLoads: SessionLoadsOutput): SessionOutput[] {
+export function applySessionLoads(
+  sessions: SessionOutput[],
+  sessionLoads: SessionLoadsOutput,
+  skipDays: readonly string[] = []
+): SessionOutput[] {
   const dayKey = (day: string) => normalizeDay(day) ?? day;
+  const skipped = new Set(skipDays.map(dayKey));
   const loadsByDay = new Map<string, { byName: Map<string, Array<string | null>>; seen: Map<string, number> }>();
   for (const day of sessionLoads) {
     const loads = loadsByDay.get(dayKey(day.day)) ?? { byName: new Map(), seen: new Map() };
@@ -23,7 +28,7 @@ export function applySessionLoads(sessions: SessionOutput[], sessionLoads: Sessi
   }
   return sessions.map((session) => {
     const loads = loadsByDay.get(dayKey(session.day));
-    if (!loads) return session;
+    if (!loads || skipped.has(dayKey(session.day))) return session;
     return {
       ...session,
       exercises: session.exercises.map((ex) => {
