@@ -144,10 +144,11 @@
 </header>
 
 <div class="wrap">
-  <main id="mainContent" style="padding:26px 0 60px">
+  <main id="mainContent" style="padding:26px 0 0">
     <div id="afterRace"></div>
     <section id="loading"><p class="muted">Loading your program…</p></section>
   </main>
+  <div id="raceDebriefs" style="padding-bottom:60px"></div>
 </div>
 
 <footer class="wrap">
@@ -167,7 +168,7 @@
   import { splitEvents, PAST_EVENT_TAG } from "./js/events-editor.js";
   import { canMoveWeek, openRearrangeSheet } from "./js/move-day.js";
   import { normalizeDay, todayWeekday } from "./js/days.js";
-  import { renderAfterRace } from "./js/after-race.js";
+  import { renderAfterRace, renderRaceDebriefs } from "./js/after-race.js";
   import { groupPlan, markPlanSeen, changesDismissed, dismissChanges } from "./js/plan-updates.js";
 
   const session = await requireOnboarded();
@@ -175,7 +176,8 @@
   const { user, profile } = session;
 
   const main = document.getElementById("mainContent");
-  renderAfterRace(document.getElementById("afterRace"), { compact: true });
+  renderAfterRace(document.getElementById("afterRace"), { compact: true })
+    .then((view) => renderRaceDebriefs(document.getElementById("raceDebriefs"), view));
   const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   // Which roadmap phase the plan is programming: the phase stored on the
   // program (set whenever it moves to a new phase), else by startDate/endDate

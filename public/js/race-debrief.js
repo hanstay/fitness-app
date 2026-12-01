@@ -6,7 +6,7 @@ import { requireOnboarded } from "./auth-guard.js";
 import { bindMessages } from "./ui-messages.js";
 import { loadAfterRace, timeZone } from "./after-race.js";
 import {
-  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, debriefWriteFailure, failureMessage,
+  OUTCOMES, BODY, NEXT, eventDates, datesWithYear, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, debriefWriteFailure, failureMessage,
 } from "./after-race-view.js";
 
 const session = await requireOnboarded();
@@ -166,7 +166,7 @@ async function renderRead({ event, past }, failures = 0) {
     const { data } = await httpsCallable(functions, "generateRaceDebrief", { timeout: GENERATE_TIMEOUT_MS })({ eventKey: event.key, timeZone: timeZone() });
     body.innerHTML = `<section>
       <h2><span class="dot"></span>${esc(event.name)}</h2>
-      ${debriefSections(data).map((s) => `<div class="debrief-part"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></div>`).join("")}
+      ${debriefSections(data, { past }).map((s) => `<div class="debrief-part"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></div>`).join("")}
     </section>
     ${basedOnLine(data.basedOn) ? `<p class="muted small">${esc(basedOnLine(data.basedOn))}</p>` : ""}
     ${past ? "" : `<a class="skip-link" href="debrief.html?edit=1">Change your answers</a>`}
@@ -185,7 +185,7 @@ async function renderRead({ event, past }, failures = 0) {
 function render(view) {
   const state = debriefPageState(view, params().get("event"), { edit: params().has("edit") });
   if (state.mode === "none") return renderNone();
-  sub.textContent = `${state.event.name} · ${eventDates(state.event)}`;
+  sub.textContent = `${state.event.name} · ${state.past ? datesWithYear(state.event) : eventDates(state.event)}`;
   if (state.mode === "didNotRace") return renderDidNotRace();
   if (state.mode === "read") return renderRead(state);
   return renderForm(view, state);

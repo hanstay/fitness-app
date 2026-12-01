@@ -4,7 +4,7 @@
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import { functions } from "./firebase-init.js";
 import { showToast } from "./ui-messages.js";
-import { afterRaceCards, debriefCard, goalSaveFailure, pastEventLine, pastResultFor } from "./after-race-view.js";
+import { afterRaceCards, debriefCard, goalSaveFailure, nextGoalPastEvents, pastEventLine, pastResultFor, raceDebriefRows } from "./after-race-view.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -38,7 +38,7 @@ function waitingHtml(card) {
 }
 
 function setGoalHtml(card, pastDebriefs) {
-  const past = (pastDebriefs || []).filter((d) => d.status === "answered");
+  const past = nextGoalPastEvents(pastDebriefs);
   return `<section id="nextGoal">
     <h2><span class="dot"></span>${esc(card.title)}</h2>
     <p class="small">${esc(card.text)}</p>
@@ -135,6 +135,25 @@ export async function renderAfterRace(container, { compact = false } = {}) {
     return view;
   };
   return render();
+}
+
+function raceDebriefRowHtml(row) {
+  const meta = [row.dates, row.label].filter(Boolean).join(" · ");
+  const info = `<span class="item-info"><span class="item-title">${esc(row.name)}</span><span class="item-meta">${esc(meta)}</span></span>`;
+  const finish = row.finish ? `<span class="item-val">${esc(row.finish)}</span>` : "";
+  return row.href
+    ? `<a class="item-card" href="${esc(row.href)}">${info}${finish}<span class="item-val" aria-hidden="true">→</span></a>`
+    : `<div class="item-card">${info}${finish}</div>`;
+}
+
+/** Fills `container` with the Race debriefs list from a getAfterRace view, or empties it when there is none. */
+export function renderRaceDebriefs(container, view) {
+  const list = raceDebriefRows(view);
+  container.innerHTML = list ? `<section aria-labelledby="raceDebriefsTitle">
+    <h2 id="raceDebriefsTitle"><span class="dot"></span>Race debriefs</h2>
+    <div class="race-debriefs">${list.rows.map(raceDebriefRowHtml).join("")}</div>
+    ${list.note ? `<p class="muted small" style="margin:0">${esc(list.note)}</p>` : ""}
+  </section>` : "";
 }
 
 /** Adds the finish time and a "See debrief" link under each past event in an events editor. */

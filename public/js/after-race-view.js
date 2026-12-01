@@ -44,6 +44,15 @@ export function eventDates({ date, endDate }, { weekday = false } = {}) {
   return start.month === end.month ? `${start.day} – ${end.day} ${end.month}` : `${shortDate(date)} – ${shortDate(endDate)}`;
 }
 
+export function datesWithYear({ date, endDate }) {
+  const start = parts(date, { day: "numeric", month: "short", year: "numeric" });
+  if (!endDate || endDate === date) return `${start.day} ${start.month} ${start.year}`;
+  const end = parts(endDate, { day: "numeric", month: "short", year: "numeric" });
+  const to = `${end.day} ${end.month} ${end.year}`;
+  if (start.year !== end.year) return `${start.day} ${start.month} ${start.year} – ${to}`;
+  return start.month === end.month ? `${start.day} – ${to}` : `${start.day} ${start.month} – ${to}`;
+}
+
 const addDays = (iso, days) => new Date(utcDate(iso).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
 const joinAnd = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
@@ -187,13 +196,13 @@ export function debriefCard(view) {
   return today <= readUntil ? { kind: "read", text: "Read your race debrief", href: "debrief.html" } : null;
 }
 
-export function debriefSections({ sections, nextLine }) {
+export function debriefSections({ sections, nextLine }, { past = false } = {}) {
   return [
     { title: "Result", text: sections.result },
     { title: "What went well", text: sections.wentWell },
     { title: "What limited you", text: sections.limitedYou },
     { title: "Lead-up", text: sections.leadUp },
-    { title: "Next", text: nextLine },
+    { title: "Next", text: past ? null : nextLine },
   ].filter((s) => s.text);
 }
 
@@ -223,6 +232,28 @@ export function pastResultFor(event, pastDebriefs) {
   return found ? { finish: formatFinishTime(found.finishTimeMinutes), href: `debrief.html?event=${encodeURIComponent(found.eventKey)}` } : null;
 }
 
+export const nextGoalPastEvents = (p) => (p || []).filter((d) => d.status === "answered").slice(0, 5);
+
 export function pastEventLine(debrief) {
   return [debrief.name, shortDate(debrief.date), formatFinishTime(debrief.finishTimeMinutes)].filter(Boolean).join(" · ");
+}
+
+const LISTED_RACES = 50;
+const LISTED_STATUSES = new Set(["answered", "didNotRace"]);
+
+/** The Race debriefs list on Program, newest first, or null when there is nothing to list. */
+export function raceDebriefRows(view) {
+  const listed = (view?.pastDebriefs || []).filter((d) => LISTED_STATUSES.has(d.status));
+  if (!listed.length) return null;
+  const rows = [...listed].sort((a, b) => b.date.localeCompare(a.date)).map((d) => {
+    const answered = d.status === "answered";
+    return {
+      name: d.name,
+      dates: datesWithYear(d),
+      finish: answered ? formatFinishTime(d.finishTimeMinutes) : null,
+      label: answered ? null : "Didn't race",
+      href: answered ? `debrief.html?event=${encodeURIComponent(d.eventKey)}` : null,
+    };
+  });
+  return { rows, note: view.moreDebriefs ? `Showing your ${LISTED_RACES} most recent races.` : null };
 }

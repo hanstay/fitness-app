@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   shortDate, eventDates, formatFinishTime, parseFinishTime, debriefFields, debriefAnswers,
   afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, debriefWriteFailure, pastResultFor, pastEventLine, WRITE_DAYS,
@@ -624,5 +624,184 @@ describe("afterRaceCards banner is unchanged by debrief cards", () => {
 
   it("still shows no banner once answers are saved", () => {
     expect(afterRaceCards(view({ debrief: answered() })).banner).toBeNull();
+  });
+});
+
+describe("raceDebriefRows", () => {
+  type Rows = { rows: Array<{ name: string; dates: string; finish: string | null; label: string | null; href: string | null }>; note: string | null } | null;
+  const rowsOf = (v: unknown): Rows => (afterRaceViewModule as unknown as { raceDebriefRows: (view: unknown) => Rows }).raceDebriefRows(v);
+  const past = (over: Record<string, unknown> = {}) => ({
+    eventKey: "2026-10-12_aaaaaaaaaa", name: "City 10K", date: "2026-10-12", endDate: null,
+    status: "answered", finishTimeMinutes: 118, ...over,
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is a function of the view module", () => {
+    expect(typeof (afterRaceViewModule as Record<string, unknown>).raceDebriefRows).toBe("function");
+  });
+
+  it("builds an answered row with its name, dated with the year, finish time and a link to its debrief", () => {
+    expect(rowsOf(view({ pastDebriefs: [past()], moreDebriefs: false }))).toEqual({
+      rows: [{ name: "City 10K", dates: "12 Oct 2026", finish: "1:58", label: null, href: "debrief.html?event=2026-10-12_aaaaaaaaaa" }],
+      note: null,
+    });
+  });
+
+  it("leaves the finish time out when there is none", () => {
+    const [row] = rowsOf(view({ pastDebriefs: [past({ finishTimeMinutes: null })] }))!.rows;
+    expect(row.finish).toBeNull();
+    expect(row.href).not.toBeNull();
+  });
+
+  it("shows a race not run as Didn't race with no link and no finish time", () => {
+    const [row] = rowsOf(view({ pastDebriefs: [past({ status: "didNotRace", finishTimeMinutes: null })] }))!.rows;
+    expect(row).toEqual({ name: "City 10K", dates: "12 Oct 2026", finish: null, label: "Didn't race", href: null });
+  });
+
+  it("hides skipped debriefs and ones with no status", () => {
+    const v = view({ pastDebriefs: [past({ eventKey: "k1", status: "skipped" }), past({ eventKey: "k2", status: null }), past({ eventKey: "k3", name: "Trail 50" })] });
+    expect(rowsOf(v)!.rows.map((r) => r.name)).toEqual(["Trail 50"]);
+  });
+
+  it("is hidden with no rows, or only skipped ones, or no pastDebriefs", () => {
+    expect(rowsOf(view({ pastDebriefs: [] }))).toBeNull();
+    expect(rowsOf(view({ pastDebriefs: [past({ status: "skipped" }), past({ status: null })], moreDebriefs: true }))).toBeNull();
+    expect(rowsOf(view({ pastDebriefs: undefined }))).toBeNull();
+    expect(rowsOf(null)).toBeNull();
+    expect(rowsOf(undefined)).toBeNull();
+  });
+
+  it("lists the newest event first whatever order it arrives in, keeping the arrival order for the same date", () => {
+    const v = view({ pastDebriefs: [
+      past({ eventKey: "a", name: "Oldest", date: "2025-03-01" }),
+      past({ eventKey: "b", name: "Newest", date: "2026-10-12" }),
+      past({ eventKey: "c", name: "Middle", date: "2026-01-04" }),
+      past({ eventKey: "d", name: "Same day, second", date: "2026-01-04" }),
+    ] });
+    expect(rowsOf(v)!.rows.map((r) => r.name)).toEqual(["Newest", "Middle", "Same day, second", "Oldest"]);
+  });
+
+  it("always shows the year, across years, including a year boundary", () => {
+    const v = view({ pastDebriefs: [
+      past({ eventKey: "a", name: "New Year Run", date: "2026-01-01" }),
+      past({ eventKey: "b", name: "Last Day Run", date: "2025-12-31" }),
+    ] });
+    expect(rowsOf(v)!.rows.map((r) => r.dates)).toEqual(["1 Jan 2026", "31 Dec 2025"]);
+  });
+
+  it("shows a multi-day event as a range with the year", () => {
+    const rows = rowsOf(view({ pastDebriefs: [
+      past({ eventKey: "a", name: "Same month", date: "2026-12-05", endDate: "2026-12-07" }),
+      past({ eventKey: "b", name: "Two months", date: "2026-10-30", endDate: "2026-11-01" }),
+      past({ eventKey: "c", name: "Two years", date: "2025-12-30", endDate: "2026-01-02" }),
+      past({ eventKey: "d", name: "One day", date: "2025-12-05", endDate: "2025-12-05" }),
+    ] }))!.rows;
+    expect(rows.map((r) => r.dates)).toEqual(["5 – 7 Dec 2026", "30 Oct – 1 Nov 2026", "30 Dec 2025 – 2 Jan 2026", "5 Dec 2025"]);
+  });
+
+  it("links by the event key, encoded", () => {
+    const [row] = rowsOf(view({ pastDebriefs: [past({ eventKey: "2026-10-12_a b&c=d?" })] }))!.rows;
+    expect(row.href).toBe("debrief.html?event=2026-10-12_a%20b%26c%3Dd%3F");
+  });
+
+  it("says when only the most recent races are shown, and only then", () => {
+    expect(rowsOf(view({ pastDebriefs: [past()], moreDebriefs: true }))!.note).toBe("Showing your 50 most recent races.");
+    expect(rowsOf(view({ pastDebriefs: [past()], moreDebriefs: false }))!.note).toBeNull();
+    expect(rowsOf(view({ pastDebriefs: [past()] }))!.note).toBeNull();
+  });
+
+  it("gives the same rows whatever today is, and does not read the clock", () => {
+    const v = view({ pastDebriefs: [past({ date: "2026-12-31", endDate: "2027-01-01" }), past({ eventKey: "z", date: "2026-01-01" })] });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T00:30:00Z") });
+    const early = rowsOf(v);
+    vi.setSystemTime(new Date("2031-12-31T23:30:00Z"));
+    expect(rowsOf(v)).toEqual(early);
+    expect(early!.rows.map((r) => r.dates)).toEqual(["31 Dec 2026 – 1 Jan 2027", "1 Jan 2026"]);
+  });
+
+  it("does not change the view it is given", () => {
+    const pastDebriefs = [past({ eventKey: "a", date: "2025-01-01" }), past({ eventKey: "b", date: "2026-01-01" })];
+    const copy = structuredClone(pastDebriefs);
+    rowsOf(view({ pastDebriefs }));
+    expect(pastDebriefs).toEqual(copy);
+  });
+});
+
+describe("a past debrief's page", () => {
+  const sections = { result: "1:58, about right.", wentWell: "Pacing.", limitedYou: "Hills.", leadUp: "Rested." };
+  const titles = (list: Array<{ title: string }>) => list.map((s) => s.title);
+
+  it("leaves out the Next line, which comes from today's plan, for a past debrief", () => {
+    const list = debriefSections({ sections, nextLine: "Recovery week until 6 Dec." }, { past: true });
+    expect(titles(list)).toEqual(["Result", "What went well", "What limited you", "Lead-up"]);
+  });
+
+  it("keeps the Next line for the current event, whether or not the option is given", () => {
+    expect(titles(debriefSections({ sections, nextLine: "Recovery week." }, { past: false }))).toContain("Next");
+    expect(titles(debriefSections({ sections, nextLine: "Recovery week." }))).toContain("Next");
+  });
+
+  it("opens a past answered debrief by its key whether or not it is written yet, and keeps its end date", () => {
+    const saved = { eventKey: "2026-10-30_bbbbbbbbbb", name: "City Doubles Race", date: "2026-10-30", endDate: "2026-11-01", status: "answered", finishTimeMinutes: 118 };
+    const v = view({ event: null, pastDebriefs: [saved] });
+    expect(debriefPageState(v, saved.eventKey)).toEqual({
+      mode: "read", event: { key: saved.eventKey, name: "City Doubles Race", date: "2026-10-30", endDate: "2026-11-01" }, past: true,
+    });
+  });
+
+  it("opens a past key while a different event is current, and still opens the current one by its key", () => {
+    const earlier = { eventKey: "2026-06-01_cccccccccc", name: "City 10K", date: "2026-06-01", endDate: null, status: "answered", finishTimeMinutes: 48 };
+    const v = view({ pastDebriefs: [earlier] });
+    expect(debriefPageState(v, earlier.eventKey)).toMatchObject({ mode: "read", past: true, event: { key: earlier.eventKey } });
+    expect(debriefPageState(v, RACE.key)).toEqual({ mode: "form", event: RACE, answers: null });
+  });
+
+  it("opens the current event by its key as the current page, even though the server also lists it in pastDebriefs", () => {
+    const listed = { eventKey: RACE.key, name: RACE.name, date: RACE.date, endDate: null, status: "answered", finishTimeMinutes: 105 };
+    const v = view({ debrief: { status: "answered", answers: { outcome: "asHoped" }, sections: null, pending: true }, pastDebriefs: [listed] });
+    const state = debriefPageState(v, RACE.key);
+    expect(state).toEqual({ mode: "read", event: RACE });
+    expect(state).not.toHaveProperty("past");
+  });
+
+  it("offers no past page for a race not run, a skipped or an unanswered debrief", () => {
+    const row = { eventKey: "2026-06-01_cccccccccc", name: "City 10K", date: "2026-06-01", endDate: null, finishTimeMinutes: null };
+    for (const status of ["didNotRace", "skipped", null]) {
+      expect(debriefPageState(view({ event: null, pastDebriefs: [{ ...row, status }] }), row.eventKey)).toEqual({ mode: "none" });
+    }
+  });
+});
+
+describe("nextGoalPastEvents", () => {
+  const pastEvents = (p: unknown) => (afterRaceViewModule as unknown as { nextGoalPastEvents: (p: unknown) => Array<{ eventKey: string }> }).nextGoalPastEvents(p);
+  const row = (i: number, status: string | null = "answered") => ({ eventKey: `k${i}`, name: `Race ${i}`, date: "2026-01-01", status, finishTimeMinutes: 60 });
+
+  it("lists at most five answered events, in the order given", () => {
+    const list = Array.from({ length: 50 }, (_, i) => row(i));
+    expect(pastEvents(list).map((d) => d.eventKey)).toEqual(["k0", "k1", "k2", "k3", "k4"]);
+  });
+
+  it("leaves out skipped, race-not-run and unanswered debriefs before counting five", () => {
+    const list = [row(0, "skipped"), row(1, "didNotRace"), row(2, null), row(3), row(4), row(5), row(6), row(7), row(8)];
+    expect(pastEvents(list).map((d) => d.eventKey)).toEqual(["k3", "k4", "k5", "k6", "k7"]);
+  });
+
+  it("is empty with no list", () => {
+    expect(pastEvents(undefined)).toEqual([]);
+    expect(pastEvents(null)).toEqual([]);
+  });
+});
+
+describe("datesWithYear for a past debrief's subtitle", () => {
+  const withYear = (e: unknown) => (afterRaceViewModule as unknown as { datesWithYear: (e: unknown) => string }).datesWithYear(e);
+
+  it("shows the year for one day, a range within a month, across months and across years", () => {
+    expect(withYear({ date: "2026-05-10", endDate: null })).toBe("10 May 2026");
+    expect(withYear({ date: "2026-12-05", endDate: "2026-12-07" })).toBe("5 – 7 Dec 2026");
+    expect(withYear({ date: "2025-10-30", endDate: "2025-11-01" })).toBe("30 Oct – 1 Nov 2025");
+    expect(withYear({ date: "2025-12-30", endDate: "2026-01-02" })).toBe("30 Dec 2025 – 2 Jan 2026");
   });
 });
