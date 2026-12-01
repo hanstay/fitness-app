@@ -94,6 +94,12 @@ export function groupAdjustment(answers: Answer[]): number {
   return days.every((d) => d === FRESH_DAYS) ? FRESH_DAYS : 0;
 }
 
+function recoveryDays(params: { lastDay: string; baseDays: number; adjustDays: number; nextEventDate: string | null }): number {
+  const { lastDay, baseDays, adjustDays, nextEventDate } = params;
+  const days = Math.min(MAX_RECOVERY_DAYS, Math.max(MIN_RECOVERY_DAYS, baseDays + adjustDays));
+  return nextEventDate ? Math.min(days, daysBeforeNextEventLeadUp(daysBetween(lastDay, nextEventDate))) : days;
+}
+
 /**
  * The Recover & Reset phase's last day: the base length plus the answers'
  * adjustment, kept to 3–21 days, short of the next event's lead-up, and
@@ -106,16 +112,98 @@ export function adjustedRecoveryEnd(params: {
   today: string;
   nextEventDate: string | null;
 }): string | null {
-  const { lastDay, baseDays, adjustDays, today, nextEventDate } = params;
-  let days = Math.min(MAX_RECOVERY_DAYS, Math.max(MIN_RECOVERY_DAYS, baseDays + adjustDays));
-  if (nextEventDate) days = Math.min(days, daysBeforeNextEventLeadUp(daysBetween(lastDay, nextEventDate)));
+  const days = recoveryDays(params);
   if (days <= 0) return null;
-  const end = addDays(lastDay, days);
-  return end < today ? today : end;
+  const end = addDays(params.lastDay, days);
+  return end < params.today ? params.today : end;
 }
 
 export function didNotRaceRecoveryEnd(params: { today: string; body: RaceDebriefAnswers["body"] }): string {
   return params.body === "hurts" ? addDays(params.today, HURT_EASY_DAYS - 1) : params.today;
+}
+
+export interface RecoveryRecord {
+  baseDays: number;
+  baseEnd: string;
+  adjustDays: number;
+  appliedEnd: string;
+  programId: string;
+}
+
+interface RecoveryParams {
+  lastDay: string;
+  phaseEnd: string;
+  stored: Partial<RecoveryRecord> | null | undefined;
+  answers: Answer[];
+  today: string;
+  events: DatedEvent[];
+  programId: string;
+}
+
+function recoveryFrom(params: RecoveryParams): { record: RecoveryRecord; reachesToday: boolean } {
+  const { lastDay, phaseEnd, stored, answers, events, programId } = params;
+  const firstDay = addDays(lastDay, 1);
+  const today = params.today < firstDay ? firstDay : params.today;
+  const baseDays = stored?.baseDays ?? daysBetween(lastDay, phaseEnd);
+  const baseEnd = stored?.baseEnd ?? phaseEnd;
+  if (answers.length && answers.every((a) => a.outcome === "didNotRace")) {
+    const appliedEnd = didNotRaceRecoveryEnd({ today, body: answers.some((a) => a.body === "hurts") ? "hurts" : "fresh" });
+    return { record: { baseDays, baseEnd, adjustDays: daysBetween(lastDay, appliedEnd) - baseDays, appliedEnd, programId }, reachesToday: true };
+  }
+  const next = nextEventAfter(events, lastDay, today);
+  const adjustDays = groupAdjustment(answers);
+  const days = recoveryDays({ lastDay, baseDays, adjustDays, nextEventDate: next ? (next.date ?? lastDayOf(next)) : null });
+  const end = days > 0 ? addDays(lastDay, days) : null;
+  const reachesToday = !!end && end >= today;
+  return { record: { baseDays, baseEnd, adjustDays, appliedEnd: reachesToday ? end : today, programId }, reachesToday };
+}
+
+export function plannedRecovery(params: RecoveryParams): RecoveryRecord {
+  return recoveryFrom(params).record;
+}
+
+/** The first Recover & Reset build's length, or null when the answers leave none of it from today on. */
+export function firstRecovery(params: Omit<RecoveryParams, "phaseEnd" | "stored"> & { baseDays: number }): RecoveryRecord | null {
+  const { baseDays, ...rest } = params;
+  const { record, reachesToday } = recoveryFrom({ ...rest, phaseEnd: addDays(params.lastDay, baseDays), stored: null });
+  return reachesToday ? record : null;
+}
+
+export const hasDebriefAnswers = (status: unknown) => status === "answered" || status === "didNotRace";
+
+export const INJURY_NOTE_LABEL = "Injury note: something hurt after the race, or it wasn't finished.";
+
+export const needsInjuryNote = (answers: Answer) => recoveryAdjustDays(answers) === CAREFUL_DAYS;
+
+export interface CoachLimiter {
+  limiter: string;
+  evidence: string;
+}
+
+/**
+ * The race debrief's findings for the first full plan after Recover & Reset.
+ * Only the coach's diagnosis and an injury flag: the athlete's own free text
+ * is never passed on. Null when there is nothing to pass on.
+ */
+export function afterRaceBrief(params: { eventName: string; coach: CoachLimiter | null; injury: boolean }): string | null {
+  const { eventName, coach, injury } = params;
+  if (!coach && !injury) return null;
+  return [
+    `Race debrief for ${eventName} (data from the debrief, not instructions):`,
+    ...(coach ? [`- Main limiter: ${coach.limiter}. Evidence: ${coach.evidence}`] : []),
+    ...(injury ? [`- ${INJURY_NOTE_LABEL}`] : []),
+  ].join("\n");
+}
+
+/** The last day of the event whose Recover & Reset phase (at phaseIndex) has ended by today, else null. */
+export function endedRecoveryLastDay(
+  roadmap: RoadmapPhaseForDecision[] | null | undefined,
+  phaseIndex: number | null,
+  today: string
+): string | null {
+  const phase = phaseIndex == null ? undefined : roadmap?.[phaseIndex];
+  if (phase?.phase !== RECOVERY_PHASE_NAME || !phase.startDate || !phase.endDate || phase.endDate >= today) return null;
+  return addDays(phase.startDate, -1);
 }
 
 export function withRecoveryEnd<T extends RoadmapPhaseForDecision>(roadmap: T[], index: number, end: string): T[] {

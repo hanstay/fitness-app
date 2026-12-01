@@ -1,11 +1,11 @@
 import { WEEKDAYS, Weekday, normalizeDay } from "./days";
 import { addDays, daysBetween } from "./checkinFormat";
-import { RoadmapPhaseForContinuation, normalizeRoadmap, phaseDates, roadmapWithPhaseAfterEvent } from "./programDecisions";
+import { RECOVERY_PHASE_NAME, RoadmapPhaseForContinuation, normalizeRoadmap, phaseDates, roadmapWithPhaseAfterEvent } from "./programDecisions";
 import { lastDayOf } from "./eventReconciliation";
 import { isRestFocus } from "./programMerge";
 import type { EventOutput, ProgramOutput, SessionOutput } from "./schemas";
 
-export const RECOVERY_PHASE_NAME = "Recover & Reset";
+export { RECOVERY_PHASE_NAME };
 export const RECOVERY_SUMMARY = "Easy aerobic work and mobility. No hard sessions while your body recovers.";
 
 const MIN_DAYS = 3;

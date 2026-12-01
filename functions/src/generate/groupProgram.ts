@@ -23,6 +23,8 @@ import {
   EasyDaysPlan, StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays,
 } from "../lib/easyDays";
 import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
+import { DebriefScope, afterRaceBriefFor } from "./afterRaceInputs";
+import { endedRecoveryLastDay } from "../lib/afterRace";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
 import type { PrescriptionProgram } from "../lib/trainingLog";
 import { applySessionLoads } from "../lib/sessionLoads";
@@ -199,7 +201,7 @@ async function storedTimeZone(db: Firestore, uid: string | null): Promise<string
   return validTimeZone(summary.get("timeZone"));
 }
 
-function buildGroupContextText(group: GroupInfo, today: string, easyPlan: EasyDaysPlan | null): string {
+function buildGroupContextText(group: GroupInfo, today: string, easyPlan: EasyDaysPlan | null, debriefBrief: string | null): string {
   const targetEvents = upcomingEvents(group.events, today);
   const pastEventsText = formatPastEvents(pastEvents(group.events, today), group.goal);
   const eventLines = targetEvents.length
@@ -217,6 +219,7 @@ function buildGroupContextText(group: GroupInfo, today: string, easyPlan: EasyDa
     `Group's target event(s):`,
     eventLines,
     pastEventsText || null,
+    debriefBrief,
     easyPlan ? easyDaysPromptText(easyPlan) : null,
     `Group's shared training days/week: ${group.daysPerWeek} — schedule EXACTLY this many training days`,
     `Group's shared fixed weekly sessions (already committed, part of the days/week above):`,
@@ -295,8 +298,10 @@ export async function runGenerateGroupProgram(
   const existingWeek = activeGroupProgram ? normalizeWeek(activeGroupProgram) : null;
   const groupToday = localDate(new Date(), groupTimeZone);
   const dataUid = group.leaderUid ?? uid;
+  const newGroupProgramRef = db.collection(`groups/${groupId}/programs`).doc();
+  const debriefScope: DebriefScope = { uid: dataUid, groupId, memberUids };
   const recovery = activeGroupProgram
-    ? await planRecovery(db, dataUid, activeGroupProgram.roadmap, group.events, groupToday)
+    ? await planRecovery(db, debriefScope, activeGroupProgram.roadmap, group.events, groupToday, newGroupProgramRef.id)
     : null;
   const easyPlan = await planEasyDays(db, dataUid, activeGroupProgram?.roadmap, group.events, groupToday, activeGroupProgram?.easyDays);
   const decision = decideRegen({
@@ -338,7 +343,11 @@ export async function runGenerateGroupProgram(
           schedule: groupSchedule,
         }));
       } else {
-        const groupContextText = buildGroupContextText(group, groupToday, easyPlan);
+        const recoveredFrom = decision.mode === "full"
+          ? endedRecoveryLastDay(activeGroupProgram?.roadmap, decision.fromPhaseIndex, groupToday)
+          : null;
+        const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom) : null;
+        const groupContextText = buildGroupContextText(group, groupToday, easyPlan, debriefBrief);
         const memberVocabularies = Object.fromEntries(
           await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))
         );
@@ -379,8 +388,8 @@ export async function runGenerateGroupProgram(
 
       const batch = db.batch();
       existingActiveSnap.forEach((d) => batch.update(d.ref, { status: "archived" }));
-      const newRef = db.collection(`groups/${groupId}/programs`).doc();
-      batch.set(newRef, {
+      if (decision.mode === "recover" && recovery?.record) batch.set(recovery.record.ref, recovery.record.data, { merge: true });
+      batch.set(newGroupProgramRef, {
         createdAt: FieldValue.serverTimestamp(),
         status: "active",
         model: MODEL,
@@ -395,7 +404,7 @@ export async function runGenerateGroupProgram(
           : FieldValue.serverTimestamp(),
       });
       await batch.commit();
-      groupProgramRef = newRef;
+      groupProgramRef = newGroupProgramRef;
     } finally {
       await releaseGroupGeneration(groupId, claimId).catch((err) =>
         logger.warn("releaseGroupGeneration failed", { groupId, err: err instanceof Error ? err.message : String(err) }));

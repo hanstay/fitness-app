@@ -15,6 +15,8 @@ import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from ".
 import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
 import { StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek } from "../lib/easyDays";
 import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
+import { afterRaceBriefFor, soloScope } from "./afterRaceInputs";
+import { endedRecoveryLastDay } from "../lib/afterRace";
 import { mergeUpdatedWeek, normalizeWeek } from "../lib/programMerge";
 import { gatherGroundingData } from "./groundingData";
 import { runGenerateGroupProgram } from "./groupProgram";
@@ -362,7 +364,9 @@ export async function runGenerateProgram(
   // week that can't be read that way is rebuilt instead.
   const existingWeek = activeProgram ? normalizeWeek(activeProgram) : null;
   const today = localDate(new Date(), timeZone);
-  const recovery = activeProgram ? await planRecovery(db, uid, activeProgram.roadmap, athlete.events, today) : null;
+  const newRef = db.collection(`users/${uid}/programs`).doc();
+  const debriefScope = soloScope(uid);
+  const recovery = activeProgram ? await planRecovery(db, debriefScope, activeProgram.roadmap, athlete.events, today, newRef.id) : null;
   const decision = decideRegen({
     hasActiveProgram: activeProgram != null,
     structuralChange: activeProgram != null && personalStructuralChange(athlete as AthleteProfileSnapshot, activeProgram, today),
@@ -433,6 +437,8 @@ export async function runGenerateProgram(
       .join("\n") || "none";
 
     const phaseSignal = computePhaseSignal(targetEvents, wellness, today);
+    const recoveredFrom = decision.mode === "full" ? endedRecoveryLastDay(activeProgram?.roadmap, decision.fromPhaseIndex, today) : null;
+    const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom) : null;
 
     // Where the athlete is in their existing plan: for "advance", the fixed
     // roadmap and the phase to program; for a redesign, where to continue from.
@@ -466,6 +472,7 @@ export async function runGenerateProgram(
       `Target events:`,
       eventLines,
       ...(pastEventsText ? [pastEventsText] : []),
+      ...(debriefBrief ? [``, debriefBrief] : []),
       ...(easyPlan ? [``, easyDaysPromptText(easyPlan)] : []),
       ``,
       freshnessBlock,
@@ -618,7 +625,6 @@ export async function runGenerateProgram(
   const swaps = [...swapsStillInWeek(mergedProgram.sessions, written.keptSwaps), ...(written.dormantSwaps ?? [])];
   const { settlements, stored: answeredFeedback } = settleNotes(notes, written.feedbackResponses);
 
-  const newRef = db.collection(`users/${uid}/programs`).doc();
   const phaseIndex = decision.mode === "full" ? 0 : decision.targetPhaseIndex ?? 0;
   await commitProgramGeneration(uid, opts?.placeholder, async (tx) => {
     // Re-read in the transaction: an overlapping run may have committed since.
@@ -633,6 +639,7 @@ export async function runGenerateProgram(
     }
     await settleNotesInTransaction(db, tx, uid, notes, settlements, newRef.id);
     activeSnap.forEach((d) => tx.update(d.ref, { status: "archived" }));
+    if (decision.mode === "recover" && recovery?.record) tx.set(recovery.record.ref, recovery.record.data, { merge: true });
     tx.set(db.collection(`users/${uid}/planHistory`).doc(), {
       ...planHistoryEntry({
         source: "personal", programId: newRef.id, mode: decision.mode, roadmap: mergedProgram.roadmap,

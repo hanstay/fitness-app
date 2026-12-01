@@ -7,12 +7,18 @@ import {
   recoveryLengthInput,
 } from "../lib/recovery";
 import { EasyDaysPlan, EasyWindow, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
+import { eventKey, firstRecovery } from "../lib/afterRace";
+import { DebriefScope, RecordWrite, debriefAnswers, recoveryRecordWrite } from "./afterRaceInputs";
 
 type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
 
 export interface PlannedRecovery {
   event: RecoveryEvent;
   days: number;
+}
+
+export interface FirstRecovery extends PlannedRecovery {
+  record: RecordWrite | null;
 }
 
 function nextEventDateFrom(events: PlanEvent[] | null | undefined, today: string): string | null {
@@ -54,15 +60,33 @@ async function recoveryAfter(
   return { event, days };
 }
 
+/**
+ * The first Recover & Reset build after a target event: its base length set
+ * by the event's load, then adjusted by the debrief answers in scope. Null
+ * when no event needs one, or when the answers leave none of it from today on.
+ */
 export async function planRecovery(
   db: Firestore,
-  uid: string,
+  scope: DebriefScope,
   roadmap: RoadmapPhaseForDecision[] | null | undefined,
   events: PlanEvent[] | null | undefined,
-  today: string
-): Promise<PlannedRecovery | null> {
+  today: string,
+  programId: string
+): Promise<FirstRecovery | null> {
   const passed = passedEventToRecoverFrom(roadmap, events, today);
-  return passed ? recoveryAfter(db, uid, passed, events, today) : null;
+  if (!passed) return null;
+  const { event, days: baseDays } = await recoveryAfter(db, scope.uid, passed, events, today);
+  if (baseDays <= 0) return null;
+  const key = eventKey(passed);
+  const lastDay = lastEventDay(event);
+  const answers = await debriefAnswers(db, scope, key);
+  const recovery = firstRecovery({ lastDay, baseDays, answers: answers ?? [], today, events: events ?? [], programId });
+  if (!recovery) return null;
+  return {
+    event,
+    days: daysBetween(lastDay, recovery.appliedEnd),
+    record: answers ? recoveryRecordWrite(db, scope, { key, name: event.name, date: event.date, endDate: event.endDate ?? null }, recovery) : null,
+  };
 }
 
 export function recoveryForDecision(recovery: PlannedRecovery | null): { lastEventDay: string; days: number } | null {

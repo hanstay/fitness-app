@@ -271,9 +271,9 @@ describe("saveRaceDebrief for a solo athlete", () => {
 
   it("never ends the recovery before today", async () => {
     const program = await seedSolo("p2b");
-    setNow("2026-12-08T04:00:00Z");
+    setNow("2026-12-05T04:00:00Z");
     await save("p2b", { body: "fresh" });
-    expect(await recoveryEnd(program)).toBe("2026-12-08");
+    expect(await recoveryEnd(program)).toBe("2026-12-05");
   });
 
   it("recomputes from the base length when edited twice, keeps the history, and asks for a new debrief only when answers changed (edge 11)", async () => {

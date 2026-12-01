@@ -14,6 +14,7 @@ export type { AthleteProfileSnapshot };
 const SIX_WEEKS_MS = 6 * 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
 const TARGET_AFTER_ROADMAP_DAYS = 14;
+export const RECOVERY_PHASE_NAME = "Recover & Reset";
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -121,6 +122,12 @@ export interface RegenDecision {
   targetPhaseIndex: number | null;
 }
 
+function inFinalRecovery(roadmap: RoadmapPhaseForDecision[], index: number, today: string): boolean {
+  const phase = roadmap[index];
+  return index === roadmap.length - 1 && phase?.phase === RECOVERY_PHASE_NAME &&
+    !!phase.startDate && !!phase.endDate && phase.startDate <= today && today <= phase.endDate;
+}
+
 export function decideRegen(params: {
   hasActiveProgram: boolean;
   structuralChange: boolean;
@@ -142,16 +149,17 @@ export function decideRegen(params: {
   if (recovery && !force && addDays(recovery.lastEventDay, recovery.days) >= today) {
     return { mode: "recover", reason: "a target event has passed", fromPhaseIndex: from, targetPhaseIndex: roadmap.length };
   }
-  if (structuralChange) {
-    return { mode: "full", reason: "goal, events or schedule changed", fromPhaseIndex: from, targetPhaseIndex: from };
-  }
-
-  const stale = state.blockStartedAtMs == null || now.getTime() - state.blockStartedAtMs > SIX_WEEKS_MS;
   // A weekly update merges into the stored week by day, so a week whose days
   // aren't all weekdays is rebuilt for the same phase instead.
   const weekly = (phase: number): RegenDecision => weekReadable
     ? { mode: "incremental", reason: "weekly update", fromPhaseIndex: phase, targetPhaseIndex: phase }
     : { mode: "rebuild", reason: "this week's days aren't all weekdays", fromPhaseIndex: phase, targetPhaseIndex: phase };
+  if (structuralChange) {
+    if (inFinalRecovery(roadmap, from, today)) return weekly(from);
+    return { mode: "full", reason: "goal, events or schedule changed", fromPhaseIndex: from, targetPhaseIndex: from };
+  }
+
+  const stale = state.blockStartedAtMs == null || now.getTime() - state.blockStartedAtMs > SIX_WEEKS_MS;
 
   // Open-ended plan with no phases: a "new block" can only mean a new plan.
   if (roadmap.length === 0) {

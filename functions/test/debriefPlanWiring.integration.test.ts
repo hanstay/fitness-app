@@ -172,7 +172,7 @@ const save = (uid: string, key: string, a: Record<string, unknown>, timeZone = S
   (saveRaceDebrief as unknown as { run(r: unknown): Promise<unknown> }).run({ auth: { uid }, data: { eventKey: key, answers: a, timeZone } });
 
 describe("solo: a first build that comes late", () => {
-  it("still gives the shortened recovery its days when the answers push the end past the first build", async () => {
+  it("still builds the recovery when the answers push its end past a late first build", async () => {
     setNow("2026-12-08T04:00:00Z");
     await seedSolo("late");
     await seedDebrief("late", "answered", answers({ body: "hurts" }));
