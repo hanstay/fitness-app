@@ -21,7 +21,7 @@ Run from `functions/` unless noted.
 - `functions-auth/`: `npm ci`, then `node -e "require('./index.js')"`.
 
 ## Deploy
-Claude does not deploy production. Hand Hans this command:
+Claude does not deploy production. Hand the repo owner this command to run:
 
 `npx firebase-tools deploy --project fitness-app-47a06 --only hosting,functions:default --non-interactive`
 
@@ -44,7 +44,7 @@ Add `functions:auth` (deploy it first) only when `functions-auth/` changed, and 
 - Bug fixes start from a reproduction: commit the failing test before the fix, so history shows it failing then passing.
 - If two fixes resting on the same assumption fail review, write that assumption down and test it before a third fix.
 - One agent per step, each followed by a review.
-- At most 2 review rounds per step. A Sonnet step that fails review twice is redone on Opus; an Opus step that fails review twice goes to Hans with the open findings.
+- At most 2 review rounds per step. A Sonnet step that fails review twice is redone on Opus; an Opus step that fails review twice goes to the repo owner with the open findings.
 - Small, unstacked PRs.
 - Label every factual claim in a reply or PR as measured, inferred or guess, and cite what was checked for measured ones.
 - Models per step: planning, logic code changes and every review use Opus. Test writing, mechanical review fixes and small single-area changes (copy, styling, tooling) use Sonnet. Read-only lookups (repo search, logs, gh queries, running tests and reporting) use Haiku, which never edits code.
