@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const lib = require("./lib.cjs");
 
 function loadPlaywright() {
@@ -15,14 +17,14 @@ function loadPlaywright() {
 
 const LOCAL_HOSTS = new Set([lib.HOST, "localhost"]);
 const FONT_HOSTS = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
-const SDK_DIR = lib.path.join(lib.REPO, "functions/node_modules/firebase");
+const SDK_DIR = path.join(lib.REPO, "functions/node_modules/firebase");
 
 function localSdk(url) {
   const m = url.pathname.match(/^\/firebasejs\/([\d.]+)\/(firebase-[a-z-]+\.js)$/);
   if (!m) return null;
-  const file = lib.path.join(SDK_DIR, m[2]);
-  if (!lib.fs.existsSync(file)) return null;
-  return lib.fs.readFileSync(file, "utf8").replace(/firebasejs\/\d+\.\d+\.\d+\//g, `firebasejs/${m[1]}/`);
+  const file = path.join(SDK_DIR, m[2]);
+  if (!fs.existsSync(file)) return null;
+  return fs.readFileSync(file, "utf8").replace(/firebasejs\/\d+\.\d+\.\d+\//g, `firebasejs/${m[1]}/`);
 }
 
 async function openApp({ headless = true } = {}) {
@@ -95,9 +97,9 @@ async function swState(page) {
 function recorder(dir) {
   let n = 0;
   return async function capture(page, label) {
-    const base = lib.path.join(dir, `${String(++n).padStart(2, "0")}-${label}`);
+    const base = path.join(dir, `${String(++n).padStart(2, "0")}-${label}`);
     await page.screenshot({ path: `${base}.png`, fullPage: true });
-    lib.fs.writeFileSync(`${base}.aria.yml`, await page.locator("body").ariaSnapshot());
+    fs.writeFileSync(`${base}.aria.yml`, await page.locator("body").ariaSnapshot());
     return base;
   };
 }

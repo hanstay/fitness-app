@@ -30,10 +30,18 @@ const CREDENTIAL_VARS = [
   "GOOGLE_APPLICATION_CREDENTIALS", "FIREBASE_TOKEN", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT",
   "FIREBASE_CONFIG", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
 ];
+const SECRET_PLACEHOLDER = "verify-skill-no-key";
+
+function scrubCredentials(env) {
+  for (const k of Object.keys(env)) {
+    const key = process.platform === "win32" ? k.toUpperCase() : k;
+    if (CREDENTIAL_VARS.includes(key) || key.startsWith("CLOUDSDK_")) delete env[k];
+  }
+  return env;
+}
 
 function emulatorEnv() {
-  const env = { ...process.env };
-  for (const k of Object.keys(env)) if (CREDENTIAL_VARS.includes(k) || k.startsWith("CLOUDSDK_")) delete env[k];
+  const env = scrubCredentials({ ...process.env });
   Object.assign(env, {
     XDG_CONFIG_HOME: path.join(RUN, "home-config"),
     CLOUDSDK_CONFIG: path.join(RUN, "gcloud-config"),
@@ -54,7 +62,7 @@ function requireEmulatorHosts() {
     console.error(`Refusing to run: ${bad.join(", ")} must point at a loopback emulator (got ${bad.map((k) => process.env[k] || "unset").join(", ")}).`);
     process.exit(2);
   }
-  for (const k of CREDENTIAL_VARS) delete process.env[k];
+  scrubCredentials(process.env);
 }
 
 function readState() {
@@ -64,6 +72,77 @@ function readState() {
 function pidAlive(pid) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+function procInfo(pid) {
+  if (!pidAlive(pid)) return null;
+  try {
+    if (process.platform === "linux") {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (fields[0] === "Z") return null;
+      const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+      return { start: fields[19], ppid: Number(fields[1]), cmd };
+    }
+    if (process.platform === "win32") {
+      const ps = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"; if ($p) { $p.CreationDate.ToUniversalTime().ToString('o') + '|' + $p.CommandLine }`;
+      const out = spawnSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" }).stdout.trim();
+      if (!out) return null;
+      const i = out.indexOf("|");
+      return { start: out.slice(0, i), cmd: out.slice(i + 1) };
+    }
+    const ps = (field) => spawnSync("ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+    const start = ps("lstart");
+    return start ? { start, cmd: ps("command") } : null;
+  } catch {
+    return null;
+  }
+}
+
+const sameProcess = (entry) => !!entry && procInfo(entry.pid)?.start === entry.start;
+
+function ownsRoot(state) {
+  const info = state?.root && procInfo(state.root.pid);
+  return !!info && info.start === state.root.start && info.cmd.includes("emulators:start");
+}
+
+function childPids() {
+  const children = new Map();
+  const add = (pid, ppid) => children.set(ppid, [...(children.get(ppid) || []), pid]);
+  if (process.platform === "linux") {
+    for (const d of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(d)) continue;
+      try {
+        const stat = fs.readFileSync(`/proc/${d}/stat`, "utf8");
+        add(Number(d), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
+      } catch {}
+    }
+  } else {
+    const out = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout;
+    for (const line of out.trim().split("\n")) {
+      const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+      add(pid, ppid);
+    }
+  }
+  return children;
+}
+
+function processTree(rootPid) {
+  if (process.platform === "win32") {
+    const info = procInfo(rootPid);
+    return info ? [{ pid: rootPid, start: info.start }] : [];
+  }
+  const children = childPids();
+  const tree = [];
+  const queue = [rootPid];
+  while (queue.length) {
+    const pid = queue.shift();
+    const info = procInfo(pid);
+    if (!info) continue;
+    tree.push({ pid, start: info.start });
+    queue.push(...(children.get(pid) || []));
+  }
+  return tree;
 }
 
 function portInUse(port) {
@@ -97,6 +176,17 @@ async function waitFor(label, fn, timeoutMs, everyMs = 1000) {
   }
   throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for ${label}${last ? `: ${last.message}` : ""}`);
 }
+
+async function probeCallable(name, data = {}) {
+  const { body } = await getJson(`http://${HOST}:${PORTS.functions}/${projectId()}/us-central1/${name}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data }),
+  });
+  return body;
+}
+
+const secretManagerAttempts = () => {
+  try { return fs.readFileSync(LOG, "utf8").split("\n").filter((l) => l.includes("Trying to access secret")); } catch { return []; }
+};
 
 async function runMarker() {
   const { status, body } = await getJson(`http://${HOST}:${PORTS.functions}/${projectId()}/us-central1/verifyRunMarker`);
@@ -142,9 +232,25 @@ function stamp() {
 }
 
 function evidenceDir(name) {
-  const dir = path.join(EVIDENCE, `${stamp()}-${name}`);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  fs.mkdirSync(EVIDENCE, { recursive: true });
+  const base = path.join(EVIDENCE, `${stamp()}-${name}`);
+  for (let n = 1; ; n++) {
+    const dir = n === 1 ? base : `${base}-${n}`;
+    try { fs.mkdirSync(dir); return dir; } catch (e) { if (e.code !== "EEXIST") throw e; }
+  }
+}
+
+function removeRun() {
+  for (const link of [["functions", "node_modules"], ["public"]]) {
+    try { fs.unlinkSync(path.join(RUN, ...link)); } catch {}
+  }
+  fs.rmSync(RUN, { recursive: true, force: true });
+}
+
+async function busyPorts() {
+  const busy = [];
+  for (const [name, port] of Object.entries(PORTS)) if (await portInUse(port)) busy.push(`${name}:${port}`);
+  return busy;
 }
 
 const writeJson = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
@@ -154,22 +260,9 @@ function runNode(script, args = [], env = process.env) {
   return r.status;
 }
 
-function killTree(pid) {
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
-    return;
-  }
-  try { process.kill(-pid, "SIGINT"); } catch {}
-}
-
-function forceKillTree(pid) {
-  if (process.platform === "win32") return killTree(pid);
-  try { process.kill(-pid, "SIGKILL"); } catch {}
-}
-
 module.exports = {
-  fs, path, spawn, spawnSync,
-  SKILL, REPO, VERIFY, RUN, EVIDENCE, STATE, LOG, HOST, PORTS, APP_URL, FIREBASE_TOOLS, USER, PROGRAM_ID,
-  projectId, emulatorEnv, requireEmulatorHosts, readState, pidAlive, portInUse, getJson, sleep, waitFor,
-  runMarker, assertOurInstance, fatal, readDoc, evidenceDir, writeJson, runNode, killTree, forceKillTree,
+  SKILL, REPO, VERIFY, RUN, EVIDENCE, STATE, LOG, HOST, PORTS, APP_URL, FIREBASE_TOOLS, USER, PROGRAM_ID, SECRET_PLACEHOLDER,
+  projectId, emulatorEnv, requireEmulatorHosts, readState, pidAlive, procInfo, sameProcess, ownsRoot, processTree,
+  portInUse, busyPorts, getJson, sleep, waitFor, fatal, probeCallable, secretManagerAttempts, runMarker, assertOurInstance,
+  readDoc, evidenceDir, removeRun, writeJson, runNode,
 };

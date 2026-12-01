@@ -7,7 +7,12 @@ description: Start the fitness app (Hybrid Training Plan web app in public/, bac
 
 The web app has no frontend tests. This skill is how you prove a UI change: launch the real app against local emulators, drive it in Chromium, and save before/after screenshots and the Firestore documents behind them.
 
-All commands run from the repo root. Scripts live in `.claude/skills/verify-fitness-app/scripts/` (shortened to `$S` below; on Windows type the full path). They are plain Node, so they work the same in bash, PowerShell and cmd.
+All commands run from the repo root. They are plain Node scripts and work the same on Linux, macOS and Windows. Set `$S` to the scripts folder first:
+
+```
+S=.claude/skills/verify-fitness-app/scripts            # bash / zsh
+$S=".claude/skills/verify-fitness-app/scripts"         # PowerShell
+```
 
 ## One-time setup
 
@@ -30,8 +35,8 @@ What it does, in order:
 
 1. Refuses if any port it needs is taken (4400, 4500, 5000, 5001, 8080, 9099, 9150, 9199, 9299, 9499) or a previous run of this skill is still up. It never stops a process it did not start.
 2. Builds functions, then writes a scratch project in `.verify/run/`: a `firebase.json` with only auth, firestore, functions, hosting and storage (no Emulator UI), copies of the rules files, a junction to `public/`, and a functions shim that re-exports only the HTTP/callable functions from `functions/lib/index.js` plus a `verifyRunMarker` function that answers with this run's id.
-3. Starts `npx firebase-tools@15.37.0 emulators:start` in its own process group, records the pid in `.verify/run/state.json`, logs to `.verify/run/emulators.log`.
-4. Waits for "All emulators ready", then for the marker, then checks `moveProgramDay` answers `UNAUTHENTICATED` to an anonymous call.
+3. Starts `npx firebase-tools@15.37.0 emulators:start` detached and logs to `.verify/run/emulators.log`. It records the root pid with its OS start time in `.verify/run/state.json`, and once the suite is up it also records the whole process tree (pid + start time each). The Firestore Java emulator runs in a process group of its own, so only a tree walk finds it.
+4. Waits for "All emulators ready", then for the marker. Checks that the marker received only the placeholder secret, that `moveProgramDay` answers `UNAUTHENTICATED` to an anonymous call, and that `emulators.log` has no "Trying to access secret" line.
 5. Seeds (see below), then logs in as the seeded user in Chromium, opens `program.html` and requires 7 days in the week strip and a Rearrange week button.
 
 Ready is the line `READY http://127.0.0.1:5000  user verify@example.com / verify-pass-123  evidence <dir>`. Any failure prints the emulator log tail and cleans up after itself. Firestore runs in memory, so every launch starts from an empty data dir.
@@ -44,8 +49,10 @@ Seed (`scripts/seed.cjs`, run by launch and by the journey): auth user `verify@e
 
 - The browser only reaches `127.0.0.1`/`localhost`, the Firebase SDK on www.gstatic.com and Google Fonts. Every other request (googleapis.com, cloudfunctions.net, anthropic.com, ...) is aborted and listed under `net.blocked` in the evidence. `firebase-init.js` connects to the emulators because the page is served from 127.0.0.1.
 - The emulator process gets no credentials: `ANTHROPIC_API_KEY`, `FIREBASE_TOKEN`, `CLOUDSDK_*` and friends are removed, `GOOGLE_APPLICATION_CREDENTIALS` points at a file that does not exist (so no Application Default Credentials), and `XDG_CONFIG_HOME` points into `.verify/run`, so firebase-tools does not see your `firebase login`.
-- The functions shim runs from `.verify/run/functions`, so `functions/.env` is never loaded. Without `ANTHROPIC_API_KEY`, `functions/src/lib/claude.ts` throws before any network call. Doctor confirms the runtime sees no key.
+- The functions shim runs from `.verify/run/functions`, so `functions/.env` is never loaded.
+- Secret Manager: callables that declare `secrets: ["ANTHROPIC_API_KEY"]` (generation, swap suggestions, body scan) make the functions emulator fetch the secret from production Secret Manager unless `.secret.local` supplies a non-empty value. An empty value counts as missing. Launch writes `.verify/run/functions/.secret.local` with `ANTHROPIC_API_KEY=verify-skill-no-key`, so the emulator never asks Secret Manager. The shim's first line deletes the key from the environment when it equals that placeholder, so `functions/src/lib/claude.ts` throws "ANTHROPIC_API_KEY is not configured" before any network call. `verifyRunMarker` declares the same secret, so doctor tests this exact path: the marker must report `placeholderSecret: true, anthropicKey: false`. Launch and doctor also fail if `emulators.log` contains "Trying to access secret".
 - Every admin SDK service the functions use (auth, firestore, storage) is emulated. firebase-tools warns that database, pubsub, apphosting and dataconnect "will affect production"; the functions use none of them, and without credentials such a call could not authenticate anyway.
+- firebase-tools still makes its own non-project requests, such as the CLI MOTD and remote config from firebase-public.firebaseio.com. They carry no project data, and in a sandbox that blocks them the log says "Unable to fetch the CLI MOTD".
 - `seed.cjs` refuses unless `FIRESTORE_EMULATOR_HOST` and `FIREBASE_AUTH_EMULATOR_HOST` are set to loopback, and unless this skill's own run marker answers. Journeys and `visit.cjs` also refuse without the marker.
 
 ## Doctor
@@ -54,7 +61,7 @@ Seed (`scripts/seed.cjs`, run by launch and by the journey): auth user `verify@e
 node $S/doctor.cjs
 ```
 
-This is read-only. Run it first whenever something looks off. It checks that the recorded pid is alive, that the hub (4400) lists our emulators on our ports with no Emulator UI (a hand-started `firebase emulators:start` has the UI, so that tells the two apart), and that `verifyRunMarker` returns this run's id, the expected project id and `anthropicKey: false`. It also checks that the seeded auth user and active program exist, that hosting serves `program.html`, and that `moveProgramDay` is registered. Exit 0 with `DOCTOR: healthy, ours, seeded. Safe to drive.`, else exit 1 with the failing lines.
+This is read-only. Run it first whenever something looks off. It checks that the recorded root pid is alive and still the same process (start time plus an `emulators:start` command line), that the hub (4400) lists our emulators on our ports with no Emulator UI (a hand-started `firebase emulators:start` has the UI, so that tells the two apart), and that `verifyRunMarker` returns this run's id, the expected project id, `placeholderSecret: true` and `anthropicKey: false`. It checks that the log shows no Secret Manager access. It also checks that the seeded auth user and active program exist, that hosting serves `program.html`, and that `moveProgramDay` is registered. Exit 0 with `DOCTOR: healthy, ours, seeded. Safe to drive.`, else exit 1 with the failing lines.
 
 ## Drive
 
@@ -105,7 +112,16 @@ Proof standards:
 node $S/cleanup.cjs
 ```
 
-Cleanup kills the process tree of the pid in `.verify/run/state.json` and nothing else. On Linux and macOS it sends SIGINT to the process group, then SIGKILL after 30s. On Windows it runs `taskkill /PID <pid> /T /F`. It never kills by process name. It then removes `.verify/run/` (scratch config, shim, logs), reports any port still answering without touching it, and lists the evidence it kept. Run it after every session, and after any failed launch that did not clean up after itself.
+Cleanup only touches processes it can prove it started.
+
+- **Ownership check.** The root pid counts as ours only if its OS start time matches the one in `state.json` and its command line contains `emulators:start`. Start time comes from `/proc/<pid>/stat` on Linux, `ps -o lstart=` on macOS and `Win32_Process.CreationDate` on Windows. If the pid now belongs to another process, cleanup says so, leaves it alone, and treats the state as stale. Launch discards stale state instead of refusing.
+- **Linux and macOS.** Cleanup walks the live descendant tree of the owned root, plus any recorded tree entry whose start time still matches. That covers the Java emulator in its own process group, and orphans. It sends SIGINT to the root's group and to each of those pids. After 30s it sends SIGKILL to exactly the ones still alive.
+- **Windows.** It runs `taskkill /PID <root> /T /F`, but only if the root is owned.
+- It never kills by process name.
+- It removes `.verify/run/` only once those processes are gone and the skill's ports are closed. Otherwise it keeps the folder, exits 1, and can be re-run.
+- It reports any port that something else holds without touching it, and lists the evidence it kept.
+
+Run it after every session, and after any failed launch that did not clean up after itself.
 
 ## Helpers
 
@@ -123,5 +139,5 @@ Cleanup kills the process tree of the pid in `.verify/run/state.json` and nothin
 ## Limits
 
 - The ports are fixed by `firebase-init.js` (9099, 8080, 9199, 5001), so this cannot run next to your own emulators. Stop yours first. Two verification runs cannot share a machine either.
-- Firestore-triggered and scheduled functions (`onProgramGenerationRequested`, `onMealPlanGenerationRequested`, `sweepStaleGenerations`) and the `functions-auth` codebase (`seedNewUser`) are not loaded. As a result, "Update my plan" and "Generate" queue a request that nothing processes, and accounts created through the sign-up form get no `users/{uid}` doc. Anything that needs Claude (program/meal generation, body-scan parsing, exercise-swap suggestions) fails with "ANTHROPIC_API_KEY is not configured". That is by design: never verify those against the real API.
+- Firestore-triggered and scheduled functions (`onProgramGenerationRequested`, `onMealPlanGenerationRequested`, `sweepStaleGenerations`) and the `functions-auth` codebase (`seedNewUser`) are not loaded. As a result, "Update my plan" and "Generate" queue a request that nothing processes, and accounts created through the sign-up form get no `users/{uid}` doc. Anything that needs Claude (program/meal generation, body-scan parsing, exercise-swap suggestions) fails with "ANTHROPIC_API_KEY is not configured" (inferred from `claude.ts`; `suggestExerciseSwaps` was probed only anonymously). That is by design: never verify those against the real API.
 - Group plans are not seeded. `functions/scripts/seed-group-demo.cjs` seeds Alice and Bob in a group, but it relies on the `seedNewUser` trigger timing, so it is not wired in here.

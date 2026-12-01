@@ -22,7 +22,7 @@ Preconditions: baseline seed (the journey reseeds itself). Signed in. Functions 
 
 - **Run the proven journey.** `node .claude/skills/verify-fitness-app/scripts/journey-rearrange-week.cjs`. Expect exit 0 and `JOURNEY PASSED`.
 - **Open sheet.** `page.getByRole("button", { name: /Rearrange week/ }).click()`, then `getByRole("dialog", { name: "Rearrange your week" })` becomes visible.
-- **Drag.** Mouse down on the centre of `#rearrangeList .rw-handle[data-slot="0"]`, move in 12 steps to the centre of `.rw-row[data-slot="2"]`, mouse up. Expect `#rearrangeList .rw-text b` to read `Lower A | Rest | Upper A | Upper B | Lower B | Easy Run | Rest` and `#rearrangeSummary` to start with `3 days change`.
+- **Drag.** Mouse down on the centre of `#rearrangeList .rw-handle[data-slot="0"]`, move in 12 steps to 30px in from the left edge of `.rw-row[data-slot="2"]` at its vertical centre, mouse up. The sheet picks the drop slot by the nearest row's vertical centre. Expect `#rearrangeList .rw-text b` to read `Lower A | Rest | Upper A | Upper B | Lower B | Easy Run | Rest` and `#rearrangeSummary` to start with `3 days change`.
 - **Save.** `getByRole("button", { name: "Save new order" })`. Expect the dialog to close and the text `Saved your new week.` to appear.
 - **Side effect.** `lib.readDoc("users/verify-user-1/programs/verifyProgram1")`. Expect `weeklyStructure[].focus` in the new order, the session labelled `Upper A` to have `day: "Wednesday"`, and `weekEditedAt` to be set.
 - **Persistence.** `page.reload()` + `openProgram(page)`. Expect the strip in the new order.

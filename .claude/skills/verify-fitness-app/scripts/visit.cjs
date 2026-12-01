@@ -1,9 +1,11 @@
+const path = require("path");
 const lib = require("./lib.cjs");
 const { openApp, login, swState, recorder } = require("./browser.cjs");
 
 const args = process.argv.slice(2);
 const opt = (flag, dflt) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : dflt);
-const target = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
+const VALUE_FLAGS = ["--wait", "--name"];
+const target = args.find((a, i) => !a.startsWith("--") && !VALUE_FLAGS.includes(args[i - 1]));
 
 if (!target) {
   console.error("Usage: node visit.cjs <page.html[#hash]> [--wait <css selector>] [--name <evidence name>] [--anon] [--headed]");
@@ -22,14 +24,14 @@ async function main() {
     await page.waitForLoadState("networkidle").catch(() => {});
     await recorder(dir)(page, "page");
     pass = !net.pageErrors.length;
-    lib.writeJson(lib.path.join(dir, "result.json"), {
+    lib.writeJson(path.join(dir, "result.json"), {
       page: target, finalUrl: page.url(), title: await page.title(),
       h1: await page.locator("h1").first().textContent().catch(() => null),
       serviceWorker: await swState(page), pass, net,
     });
   } catch (err) {
     await recorder(dir)(page, "error").catch(() => {});
-    lib.writeJson(lib.path.join(dir, "result.json"), { page: target, finalUrl: page.url(), pass: false, error: err.message, net });
+    lib.writeJson(path.join(dir, "result.json"), { page: target, finalUrl: page.url(), pass: false, error: err.message, net });
     console.error(`VISIT ERROR: ${err.message}`);
   } finally {
     await browser.close();

@@ -1,8 +1,11 @@
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { spawn, spawnSync } = require("child_process");
 const lib = require("./lib.cjs");
 const { openApp, login, openProgram, recorder } = require("./browser.cjs");
 
-const { fs, path, RUN, REPO, PORTS } = lib;
+const { RUN, REPO, PORTS } = lib;
 const EMULATORS = ["auth", "firestore", "functions", "hosting", "storage"];
 
 function fail(msg) {
@@ -12,11 +15,14 @@ function fail(msg) {
 
 async function preflight() {
   const state = lib.readState();
-  if (state && lib.pidAlive(state.pid)) fail(`a run started by this skill is still up (pid ${state.pid}). Run doctor.cjs, or cleanup.cjs first.`);
-  const busy = [];
-  for (const [name, port] of Object.entries(PORTS)) if (await lib.portInUse(port)) busy.push(`${name}:${port}`);
+  if (state && lib.ownsRoot(state)) fail(`a run started by this skill is still up (pid ${state.root.pid}). Run doctor.cjs, or cleanup.cjs first.`);
+  if (state) {
+    console.log("Found stale run state (its process is gone or the pid now belongs to something else); discarding it.");
+    lib.removeRun();
+  }
+  const busy = await lib.busyPorts();
   if (busy.length) fail(`ports already in use, not started by this skill: ${busy.join(", ")}. Stop whatever owns them (e.g. your own \`firebase emulators:start\`); this skill never kills processes it did not start.`);
-  if (lib.spawnSync("java", ["-version"], { stdio: "ignore" }).status !== 0) fail("Java is not on PATH (the Firestore emulator needs Java 11+).");
+  if (spawnSync("java", ["-version"], { stdio: "ignore" }).status !== 0) fail("Java is not on PATH (the Firestore emulator needs Java 11+).");
   if (!fs.existsSync(path.join(REPO, "functions/node_modules/firebase-functions"))) {
     fail("functions dependencies are missing. Run: npm --prefix functions ci --legacy-peer-deps");
   }
@@ -24,12 +30,12 @@ async function preflight() {
 
 function buildFunctions() {
   console.log("Building functions (npm --prefix functions run build)...");
-  const r = lib.spawnSync("npm", ["--prefix", "functions", "run", "build"], { cwd: REPO, stdio: "inherit", shell: process.platform === "win32" });
+  const r = spawnSync("npm", ["--prefix", "functions", "run", "build"], { cwd: REPO, stdio: "inherit", shell: process.platform === "win32" });
   if (r.status !== 0) fail("functions build failed.");
 }
 
 function writeScratch(runId) {
-  fs.rmSync(RUN, { recursive: true, force: true });
+  lib.removeRun();
   const fnDir = path.join(RUN, "functions");
   fs.mkdirSync(fnDir, { recursive: true });
   const realPkg = JSON.parse(fs.readFileSync(path.join(REPO, "functions/package.json"), "utf8"));
@@ -37,14 +43,19 @@ function writeScratch(runId) {
     name: "verify-functions-shim", private: true, main: "index.js",
     engines: realPkg.engines, dependencies: realPkg.dependencies,
   });
+  fs.writeFileSync(path.join(fnDir, ".secret.local"), `ANTHROPIC_API_KEY=${lib.SECRET_PLACEHOLDER}\n`);
   fs.writeFileSync(path.join(fnDir, "index.js"), [
+    `const placeholderSecret = process.env.ANTHROPIC_API_KEY === ${JSON.stringify(lib.SECRET_PLACEHOLDER)};`,
+    `if (placeholderSecret) delete process.env.ANTHROPIC_API_KEY;`,
     `const real = require(${JSON.stringify(path.join(REPO, "functions/lib/index.js"))});`,
     `const { onRequest } = require("firebase-functions/v2/https");`,
     `for (const [name, fn] of Object.entries(real)) {`,
     `  const ep = fn && fn.__endpoint;`,
     `  if (ep && (ep.callableTrigger || ep.httpsTrigger)) exports[name] = fn;`,
     `}`,
-    `exports.verifyRunMarker = onRequest((req, res) => res.json({ runId: ${JSON.stringify(runId)}, project: process.env.GCLOUD_PROJECT, anthropicKey: !!process.env.ANTHROPIC_API_KEY }));`,
+    `exports.verifyRunMarker = onRequest({ secrets: ["ANTHROPIC_API_KEY"] }, (req, res) => res.json({`,
+    `  runId: ${JSON.stringify(runId)}, project: process.env.GCLOUD_PROJECT, anthropicKey: !!process.env.ANTHROPIC_API_KEY, placeholderSecret,`,
+    `}));`,
     ``,
   ].join("\n"));
   fs.symlinkSync(path.join(REPO, "functions/node_modules"), path.join(fnDir, "node_modules"), "junction");
@@ -78,12 +89,13 @@ function writeScratch(runId) {
 function startEmulators(runId) {
   const args = ["--yes", lib.FIREBASE_TOOLS, "emulators:start", "--only", EMULATORS.join(","), "--project", lib.projectId(), "--config", "firebase.json"];
   const log = fs.openSync(lib.LOG, "a");
-  const child = lib.spawn("npx", args, {
+  const child = spawn("npx", args, {
     cwd: RUN, env: lib.emulatorEnv(), stdio: ["ignore", log, log],
     detached: true, windowsHide: true, shell: process.platform === "win32",
   });
   child.unref();
-  lib.writeJson(lib.STATE, { runId, pid: child.pid, startedAt: new Date().toISOString(), projectId: lib.projectId(), ports: PORTS, appUrl: lib.APP_URL, log: lib.LOG });
+  const root = { pid: child.pid, start: lib.procInfo(child.pid)?.start };
+  lib.writeJson(lib.STATE, { runId, root, tree: [root], startedAt: new Date().toISOString(), projectId: lib.projectId(), ports: PORTS, appUrl: lib.APP_URL, log: lib.LOG });
   console.log(`Started emulators (pid ${child.pid}); log: ${lib.LOG}`);
   return child.pid;
 }
@@ -102,11 +114,17 @@ async function main() {
       if (!lib.pidAlive(pid)) throw lib.fatal("firebase-tools exited before the suite was ready");
       return /All emulators ready/.test(fs.readFileSync(lib.LOG, "utf8"));
     }, 240000);
-    await lib.waitFor("the run marker function", async () => (await lib.runMarker())?.runId === runId, 60000);
-    const callable = await lib.getJson(`http://${lib.HOST}:${PORTS.functions}/${lib.projectId()}/us-central1/moveProgramDay`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: {} }),
-    });
-    if (callable.body?.error?.status !== "UNAUTHENTICATED") throw new Error(`moveProgramDay callable not serving (got ${JSON.stringify(callable.body).slice(0, 200)})`);
+    const state = lib.readState();
+    lib.writeJson(lib.STATE, { ...state, tree: lib.processTree(pid) });
+    const marker = await lib.waitFor("the run marker function", async () => {
+      const m = await lib.runMarker();
+      return m?.runId === runId && m;
+    }, 60000);
+    if (marker.anthropicKey || !marker.placeholderSecret) throw new Error(`secret guard not in effect: ${JSON.stringify(marker)}`);
+    const callable = await lib.probeCallable("moveProgramDay");
+    if (callable?.error?.status !== "UNAUTHENTICATED") throw new Error(`moveProgramDay callable not serving (got ${JSON.stringify(callable).slice(0, 200)})`);
+    const attempts = lib.secretManagerAttempts();
+    if (attempts.length) throw new Error(`firebase-tools tried production Secret Manager: ${attempts[0]}`);
 
     if (lib.runNode("seed.cjs", [], lib.emulatorEnv()) !== 0) throw new Error("seed failed");
 
@@ -124,6 +142,7 @@ async function main() {
     } finally {
       await browser.close();
     }
+    lib.writeJson(lib.STATE, { ...lib.readState(), tree: lib.processTree(pid) });
     console.log(`\nREADY ${lib.APP_URL}  user ${lib.USER.email} / ${lib.USER.password}  evidence ${dir}`);
   } catch (err) {
     console.error(`\n--- emulator log tail ---\n${tail()}\n---`);

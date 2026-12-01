@@ -1,9 +1,10 @@
+const path = require("path");
 const { createRequire } = require("module");
 const lib = require("./lib.cjs");
 
 lib.requireEmulatorHosts();
 
-const fromFunctions = createRequire(lib.path.join(lib.REPO, "functions/package.json"));
+const fromFunctions = createRequire(path.join(lib.REPO, "functions/package.json"));
 const { initializeApp } = fromFunctions("firebase-admin/app");
 const { getFirestore, FieldValue } = fromFunctions("firebase-admin/firestore");
 const { getAuth } = fromFunctions("firebase-admin/auth");

@@ -1,3 +1,4 @@
+const path = require("path");
 const lib = require("./lib.cjs");
 const { openApp, login, openProgram, swState, recorder } = require("./browser.cjs");
 
@@ -18,7 +19,10 @@ async function drag(page, fromSlot, toSlot) {
 
 async function main() {
   await lib.assertOurInstance();
-  if (!process.argv.includes("--no-reseed") && lib.runNode("seed.cjs", [], lib.emulatorEnv()) !== 0) throw new Error("reseed failed");
+  if (!process.argv.includes("--no-reseed") && lib.runNode("seed.cjs", [], lib.emulatorEnv()) !== 0) {
+    console.error("JOURNEY FAILED: reseed failed");
+    process.exit(1);
+  }
 
   const dir = lib.evidenceDir("rearrange-week");
   const capture = recorder(dir);
@@ -26,7 +30,7 @@ async function main() {
   const expect = (name, ok, detail) => checks.push({ name, ok: !!ok, detail });
 
   const before = await lib.readDoc(PROGRAM_DOC);
-  lib.writeJson(lib.path.join(dir, "firestore-before.json"), before);
+  lib.writeJson(path.join(dir, "firestore-before.json"), before);
   const focusBefore = before.weeklyStructure.map((d) => d.focus);
   const expected = focusBefore.slice();
   expected.splice(TO, 0, ...expected.splice(FROM, 1));
@@ -56,7 +60,7 @@ async function main() {
     await capture(page, "program-after-save");
 
     const after = await lib.readDoc(PROGRAM_DOC);
-    lib.writeJson(lib.path.join(dir, "firestore-after.json"), after);
+    lib.writeJson(path.join(dir, "firestore-after.json"), after);
     const focusAfter = after.weeklyStructure.map((d) => d.focus);
     expect("Firestore weeklyStructure has the new order", JSON.stringify(focusAfter) === JSON.stringify(expected), focusAfter.join(" | "));
     const movedSession = after.sessions.find((s) => s.label === focusBefore[FROM]);
@@ -73,13 +77,13 @@ async function main() {
     expect("no page errors", !net.pageErrors.length, net.pageErrors.join("; "));
 
     const result = { journey: "rearrange-week", entry: "program.html > Rearrange week > drag handle > Save new order", pass: checks.every((c) => c.ok), checks, weekBefore, weekAfter, net };
-    lib.writeJson(lib.path.join(dir, "result.json"), result);
+    lib.writeJson(path.join(dir, "result.json"), result);
     for (const c of checks) console.log(`${c.ok ? "PASS" : "FAIL"} ${c.name}${c.detail ? `: ${c.detail}` : ""}`);
     console.log(`\n${result.pass ? "JOURNEY PASSED" : "JOURNEY FAILED"}. Evidence: ${dir}`);
     process.exitCode = result.pass ? 0 : 1;
   } catch (err) {
     await capture(page, "error").catch(() => {});
-    lib.writeJson(lib.path.join(dir, "result.json"), { journey: "rearrange-week", pass: false, error: err.message, checks, net });
+    lib.writeJson(path.join(dir, "result.json"), { journey: "rearrange-week", pass: false, error: err.message, checks, net });
     console.error(`JOURNEY ERROR: ${err.message}\nEvidence: ${dir}`);
     process.exitCode = 1;
   } finally {

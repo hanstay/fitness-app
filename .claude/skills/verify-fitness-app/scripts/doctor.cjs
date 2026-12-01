@@ -19,8 +19,8 @@ async function main() {
 
   await check("run state", async () => {
     must(state, `no ${lib.STATE}; nothing was launched by this skill`);
-    must(lib.pidAlive(state.pid), `recorded pid ${state.pid} is not running`);
-    return `pid ${state.pid}, started ${state.startedAt}`;
+    must(lib.ownsRoot(state), `recorded pid ${state.root?.pid} is gone or now belongs to another process (stale state)`);
+    return `pid ${state.root.pid}, started ${state.startedAt}`;
   });
 
   await check("hub lists our emulators", async () => {
@@ -37,8 +37,15 @@ async function main() {
     must(marker, "verifyRunMarker function not answering: functions emulator down or not ours");
     must(state && marker.runId === state.runId, `runId ${marker.runId} does not match state ${state?.runId}: not our instance`);
     must(marker.project === project, `functions run as ${marker.project}, web app expects ${project}`);
+    must(marker.placeholderSecret === true, "the secret-declaring marker did not receive the .secret.local placeholder");
     must(marker.anthropicKey === false, "ANTHROPIC_API_KEY is visible to the functions runtime");
-    return `runId ${marker.runId}, project ${marker.project}, no Anthropic key`;
+    return `runId ${marker.runId}, project ${marker.project}, placeholder secret stripped, no Anthropic key`;
+  });
+
+  await check("no production Secret Manager access", async () => {
+    const attempts = lib.secretManagerAttempts();
+    must(!attempts.length, `emulators.log: ${attempts[0]}`);
+    return "emulators.log has no \"Trying to access secret\"";
   });
 
   await check("seeded auth user", async () => {
@@ -66,9 +73,7 @@ async function main() {
   });
 
   await check("moveProgramDay callable", async () => {
-    const { body } = await lib.getJson(`http://${HOST}:${PORTS.functions}/${project}/us-central1/moveProgramDay`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: {} }),
-    });
+    const body = await lib.probeCallable("moveProgramDay");
     must(body?.error?.status === "UNAUTHENTICATED", `unexpected answer ${JSON.stringify(body).slice(0, 120)}`);
     return "answers UNAUTHENTICATED without a token (registered, not mutated)";
   });
