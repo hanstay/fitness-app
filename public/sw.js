@@ -8,7 +8,6 @@ const ASSETS = [
   'js/tab-bar.js', 'js/current-program.js', 'js/days.js', 'js/plan-updates.js',
   'js/plan-feedback.js', 'js/plan-history.js', 'js/exercise-swap.js', 'js/move-day.js', 'js/week-order.js', 'js/ui-messages.js',
   'js/events-editor.js', 'js/after-race.js', 'js/after-race-view.js', 'debrief.html', 'js/race-debrief.js',
-  'checkin.html', 'js/checkin.js',
   'update.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'icon-meals-180.png', 'icon-meals-512.png'
 ];
