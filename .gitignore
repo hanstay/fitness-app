@@ -21,3 +21,6 @@ ui-debug.log
 # like an intervals.icu API key) + throwaway seed script — never commit
 emulator-data/
 functions/seed-checkin.mjs
+
+# verify-fitness-app skill: scratch run state (removed by cleanup) and kept evidence
+.verify/

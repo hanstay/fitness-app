@@ -35,6 +35,7 @@ describe("parseBodyScan", () => {
     const result = await parseBodyScan.run({
       auth: { uid: UID } as never,
       data: { scanId: "scan1", storagePath: `users/${UID}/bodyscans/scan1.pdf` },
+      acceptsStreaming: false,
       rawRequest: {} as never,
     });
 
@@ -52,6 +53,7 @@ describe("parseBodyScan", () => {
       parseBodyScan.run({
         auth: { uid: UID } as never,
         data: { scanId: "scan1", storagePath: `users/someone-else/bodyscans/scan1.pdf` },
+        acceptsStreaming: false,
         rawRequest: {} as never,
       })
     ).rejects.toThrow();

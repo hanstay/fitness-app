@@ -57,7 +57,7 @@ describe("hevyAnalyzer", () => {
 
   describe("rowsToStrengthSession", () => {
     it("returns null for empty rows", () => {
-      const session = rowsToStrengthSession([], "user123");
+      const session = rowsToStrengthSession([]);
       expect(session).toBeNull();
     });
 
