@@ -1,10 +1,10 @@
-// The after-race cards on Today, Program and Check-in: the race banner and the
-// next-goal card (js/after-race-view.js decides what they say), plus the
+// The after-race cards on Today, Program and Check-in: the race banner or the
+// debrief link, and the next-goal card (js/after-race-view.js decides what they say), plus the
 // finish time and debrief link on past events in the events editor.
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import { functions } from "./firebase-init.js";
 import { showToast } from "./ui-messages.js";
-import { afterRaceCards, goalSaveFailure, pastEventLine, pastResultFor } from "./after-race-view.js";
+import { afterRaceCards, debriefCard, goalSaveFailure, pastEventLine, pastResultFor } from "./after-race-view.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -22,6 +22,12 @@ function bannerHtml(banner) {
     <div class="btn-row">${banner.actions.map((a) =>
     `<a class="btn${a.primary ? "" : " secondary"} grow" href="${esc(a.href)}">${esc(a.label)}</a>`).join("")}</div>
   </section>`;
+}
+
+function debriefCardHtml(card) {
+  return `<a class="item-card" href="${esc(card.href)}">
+    <span class="item-info"><span class="item-title">${esc(card.text)}</span></span>
+    <span class="item-val" aria-hidden="true">→</span></a>`;
 }
 
 function waitingHtml(card) {
@@ -101,7 +107,7 @@ function bindSetGoal(container, card, rerender) {
 }
 
 /**
- * Fills `container` with the banner and next-goal card for the athlete's last
+ * Fills `container` with the banner (or debrief link) and next-goal card for the athlete's last
  * event, if any. `compact` (Program, Check-in) shows the goal card as a link to
  * the one on Today. Errors leave the container empty: the page works without it.
  */
@@ -122,7 +128,9 @@ export async function renderAfterRace(container, { compact = false } = {}) {
             <span class="item-info"><span class="item-title">${esc(nextGoal.title)}</span><span class="item-meta">${esc(nextGoal.text)}</span></span>
             <span class="item-val" aria-hidden="true">→</span></a>`
           : setGoalHtml(nextGoal, view.pastDebriefs);
-    container.innerHTML = (banner ? bannerHtml(banner) : "") + goalHtml;
+    const debrief = debriefCard(view);
+    const raceHtml = banner ? bannerHtml(banner) : debrief ? debriefCardHtml(debrief) : "";
+    container.innerHTML = raceHtml + goalHtml;
     if (nextGoal?.kind === "set" && !compact) bindSetGoal(container, nextGoal, render);
     return view;
   };

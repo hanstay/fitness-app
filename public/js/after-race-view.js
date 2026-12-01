@@ -169,6 +169,24 @@ export function afterRaceCards(view) {
   };
 }
 
+export const WRITE_DAYS = 60;
+const READ_CAP_DAYS = 21;
+const READ_FALLBACK_DAYS = 7;
+
+export function debriefCard(view) {
+  const { event, banner, debrief, recoveryEnd, today } = view ?? {};
+  if (!event || banner || debrief?.status !== "answered") return null;
+  const lastDay = event.endDate ?? event.date;
+  if (!debrief.sections) {
+    return today <= addDays(lastDay, WRITE_DAYS)
+      ? { kind: "write", text: "Your race debrief is ready to write", href: "debrief.html" }
+      : null;
+  }
+  const cap = addDays(lastDay, READ_CAP_DAYS);
+  const readUntil = recoveryEnd ? (recoveryEnd < cap ? recoveryEnd : cap) : addDays(lastDay, READ_FALLBACK_DAYS);
+  return today <= readUntil ? { kind: "read", text: "Read your race debrief", href: "debrief.html" } : null;
+}
+
 export function debriefSections({ sections, nextLine }) {
   return [
     { title: "Result", text: sections.result },
