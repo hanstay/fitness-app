@@ -530,7 +530,9 @@ export async function runGenerateGroupProgram(
       throw new HttpsError("aborted", "Your group's plan changed while it was being updated. Please update it again.");
     }
     await settleNotesInTransaction(db, tx, uid, notes, settlements, groupProgramRef!.id);
-    if (sharedWeekUpdate) tx.update(groupProgramRef!, sharedWeekUpdate);
+    if (sharedWeekUpdate && sameEasyDays(shared.get("easyDays"), activeGroupProgram?.easyDays)) {
+      tx.update(groupProgramRef!, sharedWeekUpdate);
+    }
     const feedbackRef = db.doc(`users/${uid}/state/groupFeedback`);
     if (answeredFeedback.length) {
       tx.set(feedbackRef, { groupProgramId: groupProgramRef!.id, feedbackResponses: answeredFeedback, updatedAt: FieldValue.serverTimestamp() });
