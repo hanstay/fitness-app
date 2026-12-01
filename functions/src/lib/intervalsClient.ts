@@ -3,10 +3,15 @@
 // "the athlete who authorized this token" (see connectIntervalsIcuOAuth.ts),
 // so callers never need to pass or store a numeric athlete id to make calls.
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { countNewDocs } from "./newDocs";
+import { countNew, readExistingDocs } from "./newDocs";
+import type { ActivityLap } from "./trainingLog";
 
 const BASE = "https://intervals.icu/api/v1";
 const SELF = "0";
+const MAX_LAPS = 100;
+const LAP_FETCH_CONCURRENCY = 4;
+const LAP_FETCH_TIMEOUT_MS = 8_000;
+const LAP_PHASE_DEADLINE_MS = 25_000;
 
 function authHeader(accessToken: string): Record<string, string> {
   return { Authorization: `Bearer ${accessToken}` };
@@ -25,6 +30,7 @@ interface IntervalsActivity {
   icu_training_load?: number;
   icu_hr_zones?: number[];
   interval_summary?: string[];
+  icu_lap_count?: number;
 }
 
 interface IntervalsWellness {
@@ -44,6 +50,62 @@ function formatPace(metersPerSec: number | undefined, type: string): string | nu
   return `${mm}:${String(s).padStart(2, "0")}/km`;
 }
 
+function roundedNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null;
+}
+
+function toLap(interval: unknown): ActivityLap {
+  const i = (interval && typeof interval === "object" ? interval : {}) as Record<string, unknown>;
+  const startEnd = typeof i.start_time === "number" && typeof i.end_time === "number" ? i.end_time - i.start_time : null;
+  return {
+    durationS: roundedNumber(i.elapsed_time) ?? roundedNumber(i.moving_time) ?? roundedNumber(startEnd),
+    distanceM: roundedNumber(i.distance),
+    avgHr: roundedNumber(i.average_heartrate),
+    maxHr: roundedNumber(i.max_heartrate),
+  };
+}
+
+async function fetchLaps(
+  activityId: string | number,
+  headers: Record<string, string>,
+  deadline: AbortSignal
+): Promise<ActivityLap[] | null> {
+  try {
+    const res = await fetch(`${BASE}/activity/${encodeURIComponent(String(activityId))}/intervals`, {
+      headers,
+      signal: AbortSignal.any([AbortSignal.timeout(LAP_FETCH_TIMEOUT_MS), deadline]),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { icu_intervals?: unknown } | null;
+    if (!Array.isArray(body?.icu_intervals)) return null;
+    return body.icu_intervals
+      .map(toLap)
+      .filter((lap) => lap.durationS === null || lap.durationS > 1)
+      .slice(0, MAX_LAPS);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLapsByActivity(
+  activities: IntervalsActivity[],
+  headers: Record<string, string>,
+  deadlineMs: number
+): Promise<Map<string, ActivityLap[]>> {
+  const laps = new Map<string, ActivityLap[]>();
+  const queue = [...activities];
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const worker = async () => {
+    while (queue.length && !deadline.aborted) {
+      const a = queue.shift()!;
+      const fetched = await fetchLaps(a.id, headers, deadline);
+      if (fetched?.length) laps.set(String(a.id), fetched);
+    }
+  };
+  await Promise.all(Array.from({ length: LAP_FETCH_CONCURRENCY }, worker));
+  return laps;
+}
+
 /**
  * Pulls recent activities + the latest wellness (CTL/ATL/TSB) snapshot from
  * intervals.icu and writes them into Firestore for the given user. Shared by
@@ -53,7 +115,8 @@ function formatPace(metersPerSec: number | undefined, type: string): string | nu
 export async function syncIntervalsActivitiesForUser(
   uid: string,
   accessToken: string,
-  days = 42
+  days = 42,
+  lapPhaseDeadlineMs = LAP_PHASE_DEADLINE_MS
 ): Promise<{ activitiesSynced: number; newActivities: number; wellness: { ctl: number; atl: number; tsb: number; asOf: string } | null }> {
   const db = getFirestore();
   const newest = new Date().toISOString().slice(0, 10);
@@ -83,7 +146,18 @@ export async function syncIntervalsActivitiesForUser(
   }
 
   const refs = activities.map((a) => db.doc(`users/${uid}/activities/${a.id}`));
-  const newActivities = await countNewDocs(db, refs);
+  const existing = await readExistingDocs(db, refs);
+  const newActivities = countNew(refs, existing);
+
+  const storedLaps = (i: number): ActivityLap[] | null => {
+    const laps = existing.get(refs[i].path)?.laps;
+    return Array.isArray(laps) && laps.length ? laps : null;
+  };
+  const fetchedLaps = await fetchLapsByActivity(
+    activities.filter((a, i) => (a.icu_lap_count ?? 0) >= 2 && !storedLaps(i)),
+    headers,
+    lapPhaseDeadlineMs
+  );
 
   const batch = db.batch();
   for (const [i, a] of activities.entries()) {
@@ -91,6 +165,7 @@ export async function syncIntervalsActivitiesForUser(
     // IntervalsActivity type — an activity missing "type" would otherwise
     // write `undefined` into Firestore, which it rejects outright.
     const type = a.type ?? "Other";
+    const laps = storedLaps(i) ?? fetchedLaps.get(String(a.id));
     batch.set(refs[i], {
       date: a.start_date_local?.slice(0, 10) ?? null,
       type,
@@ -103,6 +178,7 @@ export async function syncIntervalsActivitiesForUser(
       training_load: a.icu_training_load ?? null,
       hrZones: a.icu_hr_zones ?? null,
       intervalSummary: a.interval_summary ?? null,
+      ...(laps ? { laps } : {}),
       ctl: wellness?.ctl ?? null,
       atl: wellness?.atl ?? null,
       tsb: wellness?.tsb ?? null,

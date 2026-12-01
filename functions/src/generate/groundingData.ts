@@ -13,7 +13,7 @@ import { storedSessionDate } from "../lib/hevyAnalyzer";
 import {
   formatRecentLog, formatBestSetsByMonth, weeklySessionCounts,
   buildExerciseVocabulary, formatExerciseVocabulary, formatPrescription, PrescriptionProgram,
-  hrZoneLabel, formatHrZoneLegend,
+  hrZoneLabel, formatHrZoneLegend, formatLaps, ActivityLap,
 } from "../lib/trainingLog";
 import { addDays } from "../lib/checkinFormat";
 import { localDate } from "../lib/timeZone";
@@ -29,6 +29,7 @@ export interface ActivityDoc {
   training_load?: number | null;
   hrZones?: number[] | null;
   intervalSummary?: string[] | null;
+  laps?: ActivityLap[] | null;
 }
 
 export interface GroundingData {
@@ -49,6 +50,22 @@ export interface GroundingData {
 
 const LOG_DAYS = 28;
 const DAY_MS = 86400000;
+
+export function formatActivityLine(a: ActivityDoc): string {
+  const bits = [a.date, a.type, a.name && a.name !== a.type ? `"${a.name}"` : null];
+  if (a.duration_s) bits.push(`${Math.round(a.duration_s / 60)} min`);
+  if (a.distance_km) bits.push(`${a.distance_km}km`);
+  if (a.pace) bits.push(a.pace);
+  if (a.avg_hr) {
+    const zone = hrZoneLabel(a.avg_hr, a.hrZones);
+    bits.push(`avg HR ${a.avg_hr}${zone ? ` (${zone})` : ""}`);
+  }
+  if (a.training_load) bits.push(`load ${a.training_load}`);
+  if (a.intervalSummary?.length) bits.push(`intervals: ${a.intervalSummary.join(", ")}`);
+  const line = `- ${bits.filter(Boolean).join(" · ")}`;
+  const laps = formatLaps(a.laps);
+  return laps ? `${line}\n  ${laps}` : line;
+}
 
 function tsToDate(ts: unknown, timeZone: string | undefined): string | null {
   const d = (ts as { toDate?: () => Date } | null)?.toDate?.();
@@ -138,19 +155,7 @@ export async function gatherGroundingData(
     ? activitiesSnap.docs.map((d) => d.data() as ActivityDoc).filter((a) => !a.date || a.date >= logSince)
     : [];
   const hrZoneLegend = activities.find((a) => a.hrZones && a.hrZones.length > 0)?.hrZones ?? null;
-  const activityLines = activities.map((a) => {
-    const bits = [a.date, a.type, a.name && a.name !== a.type ? `"${a.name}"` : null];
-    if (a.duration_s) bits.push(`${Math.round(a.duration_s / 60)} min`);
-    if (a.distance_km) bits.push(`${a.distance_km}km`);
-    if (a.pace) bits.push(a.pace);
-    if (a.avg_hr) {
-      const zone = hrZoneLabel(a.avg_hr, a.hrZones);
-      bits.push(`avg HR ${a.avg_hr}${zone ? ` (${zone})` : ""}`);
-    }
-    if (a.training_load) bits.push(`load ${a.training_load}`);
-    if (a.intervalSummary?.length) bits.push(`intervals: ${a.intervalSummary.join(", ")}`);
-    return `- ${bits.filter(Boolean).join(" · ")}`;
-  });
+  const activityLines = activities.map(formatActivityLine);
   const activitySummary = activities.length
     ? [...(hrZoneLegend ? [formatHrZoneLegend(hrZoneLegend), ""] : []), ...activityLines].join("\n")
     : `none in the last ${LOG_DAYS} days`;
