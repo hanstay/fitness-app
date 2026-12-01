@@ -68,12 +68,31 @@ describe("recoveryLengthDays clamp", () => {
 });
 
 describe("recoveryLengthInput", () => {
-  it("prefers an entered finish time over the activity's moving time", () => {
+  it("prefers an entered finish time over the activity's time", () => {
     const input = recoveryLengthInput({
       event: { name: "Race", date: "2026-11-22", finishTimeMinutes: 100 },
-      activity: { date: "2026-11-22", duration_s: 3600, training_load: null },
+      activity: { date: "2026-11-22", duration_s: 3600, elapsed_s: 4200, training_load: null },
     });
     expect(input.durationMinutes).toBe(100);
+  });
+
+  it("uses elapsed time over moving time, so standing time at stations counts", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Hyrox", date: "2026-11-22" },
+      activity: { date: "2026-11-22", duration_s: 4274, elapsed_s: 5733, training_load: null },
+    });
+    expect(input.durationMinutes).toBeCloseTo(95.55, 2);
+    expect(recoveryLengthDays(input)).toBe(10);
+    expect(recoveryLengthDays({ durationMinutes: 4274 / 60 })).toBe(7);
+  });
+
+  it("falls back to moving time for activities stored without elapsed time", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Race", date: "2026-11-22" },
+      activity: { date: "2026-11-22", duration_s: 4274, training_load: null },
+    });
+    expect(input.durationMinutes).toBeCloseTo(71.23, 2);
+    expect(recoveryLengthDays(input)).toBe(7);
   });
 
   it("reads a multi-day event from its end date, counting to the next event from its last day", () => {
@@ -102,6 +121,14 @@ describe("eventActivity", () => {
   it("picks the longest when loads are missing", () => {
     const noLoads = [{ date: "2026-11-22", duration_s: 900 }, { date: "2026-11-22", duration_s: 4000 }];
     expect(eventActivity(noLoads, race)?.duration_s).toBe(4000);
+  });
+
+  it("measures the longest by elapsed time when it is stored", () => {
+    const noLoads = [
+      { date: "2026-11-22", duration_s: 4500, elapsed_s: 4600 },
+      { date: "2026-11-22", duration_s: 4274, elapsed_s: 5733 },
+    ];
+    expect(eventActivity(noLoads, race)?.elapsed_s).toBe(5733);
   });
 
   it("is null with no activity that day", () => {

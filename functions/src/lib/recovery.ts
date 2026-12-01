@@ -47,6 +47,11 @@ export interface StoredActivity {
   date?: string | null;
   training_load?: number | null;
   duration_s?: number | null;
+  elapsed_s?: number | null;
+}
+
+function activitySeconds(activity: StoredActivity | null): number | null {
+  return activity?.elapsed_s ?? activity?.duration_s ?? null;
 }
 
 export interface RecoveryEvent {
@@ -64,7 +69,7 @@ export function eventActivity<T extends StoredActivity>(activities: T[], event: 
   const during = activities.filter((a) => !!a.date && a.date >= event.date && a.date <= lastEventDay(event));
   const withLoad = during.filter((a) => (a.training_load ?? 0) > 0);
   const pool = withLoad.length ? withLoad : during;
-  const score = (a: T) => (withLoad.length ? a.training_load ?? 0 : a.duration_s ?? 0);
+  const score = (a: T) => (withLoad.length ? a.training_load ?? 0 : activitySeconds(a) ?? 0);
   return pool.reduce<T | null>((best, a) => (!best || score(a) > score(best) ? a : best), null);
 }
 
@@ -75,7 +80,8 @@ export function recoveryLengthInput(params: {
   nextEventDate?: string | null;
 }): RecoveryLengthInput {
   const { event, activity, ctl, nextEventDate } = params;
-  const activityMinutes = activity?.duration_s ? activity.duration_s / 60 : null;
+  const seconds = activitySeconds(activity);
+  const activityMinutes = seconds ? seconds / 60 : null;
   return {
     eventLoad: activity?.training_load ?? null,
     ctl: ctl ?? null,

@@ -43,6 +43,13 @@ describe("syncIntervalsActivitiesForUser", () => {
     expect(afterNew.lastNewDataAt.toMillis()).toBeGreaterThan(firstNewAt);
   });
 
+  it("stores elapsed time next to moving time", async () => {
+    activities = [{ ...activity(1), moving_time: 4274, elapsed_time: 5733 }, activity(2)];
+    await syncIntervalsActivitiesForUser(UID, "token");
+    expect((await db.doc(`users/${UID}/activities/1`).get()).data()).toMatchObject({ duration_s: 4274, elapsed_s: 5733 });
+    expect((await db.doc(`users/${UID}/activities/2`).get()).data()).toMatchObject({ duration_s: null, elapsed_s: null });
+  });
+
   it("an empty sync writes no lastNewDataAt", async () => {
     activities = [];
     expect(await syncIntervalsActivitiesForUser(UID, "token")).toMatchObject({ activitiesSynced: 0, newActivities: 0 });
