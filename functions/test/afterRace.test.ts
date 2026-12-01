@@ -1,0 +1,236 @@
+import { describe, it, expect } from "vitest";
+import {
+  eventKey, findAfterRaceEvent, recoveryAdjustDays, groupAdjustment, adjustedRecoveryEnd, didNotRaceRecoveryEnd,
+  nextGoalOpen, debriefNextLine,
+} from "../src/lib/afterRace";
+import { addDays, shortDate } from "../src/lib/checkinFormat";
+
+const phase = (name: string, startDate: string, endDate: string) => ({ phase: name, startDate, endDate, dates: `${startDate} to ${endDate}` });
+const roadmapTo = (lastDay: string, recoveryDays: number | null = null) => [
+  phase("Build", addDays(lastDay, -60), addDays(lastDay, -15)),
+  phase("Taper", addDays(lastDay, -14), lastDay),
+  ...(recoveryDays ? [phase("Recover & Reset", addDays(lastDay, 1), addDays(lastDay, recoveryDays))] : []),
+];
+const race = { name: "City Half", date: "2026-11-29" };
+
+describe("eventKey", () => {
+  it("is the start date and a short hash of the trimmed, lower-cased name", () => {
+    const key = eventKey(race);
+    expect(key).toMatch(/^2026-11-29_[0-9a-f]{10}$/);
+    expect(eventKey({ name: "  city HALF ", date: "2026-11-29" })).toBe(key);
+  });
+
+  it("uses the start date for a multi-day event, and the end date when there is no start", () => {
+    expect(eventKey({ name: "Ultra", date: "2026-12-05", endDate: "2026-12-07" })).toMatch(/^2026-12-05_/);
+    expect(eventKey({ name: "Ultra", date: null, endDate: "2026-12-07" })).toMatch(/^2026-12-07_/);
+  });
+
+  it("differs by name and by date", () => {
+    expect(eventKey({ name: "Other", date: "2026-11-29" })).not.toBe(eventKey(race));
+    expect(eventKey({ name: race.name, date: "2026-11-30" })).not.toBe(eventKey(race));
+  });
+});
+
+describe("findAfterRaceEvent", () => {
+  const find = (today: string, over: Partial<Parameters<typeof findAfterRaceEvent>[0]> = {}) =>
+    findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [race], today, ...over });
+
+  it("returns the target event from the viewer's local day after it (edge 1)", () => {
+    expect(find("2026-11-30")).toEqual({ key: eventKey(race), name: race.name, date: "2026-11-29", endDate: null });
+  });
+
+  it("returns nothing on the event day itself (edge 2)", () => {
+    expect(find("2026-11-29")).toBeNull();
+    expect(find("2026-11-28")).toBeNull();
+  });
+
+  it("waits for a multi-day event's last day and keys on its start date (edge 14)", () => {
+    const ultra = { name: "Ultra", date: "2026-12-05", endDate: "2026-12-07" };
+    const roadmap = roadmapTo("2026-12-07");
+    expect(findAfterRaceEvent({ roadmap, events: [ultra], today: "2026-12-07" })).toBeNull();
+    expect(findAfterRaceEvent({ roadmap, events: [ultra], today: "2026-12-08" })).toEqual({
+      key: eventKey(ultra), name: "Ultra", date: "2026-12-05", endDate: "2026-12-07",
+    });
+  });
+
+  it("gives no event for a tune-up with the target still ahead (edge 16)", () => {
+    const tuneUp = { name: "Parkrun", date: "2026-11-21" };
+    const target = { name: "Marathon", date: "2026-12-20" };
+    const roadmap = [phase("Build", "2026-10-01", "2026-12-19"), phase("Taper", "2026-12-20", "2026-12-20")];
+    expect(findAfterRaceEvent({ roadmap, events: [tuneUp, target], today: "2026-11-22" })).toBeNull();
+  });
+
+  it("treats the earlier event as a tune-up when the next one is inside its lead-up and the roadmap runs to it (edge 15)", () => {
+    const a = { name: "Half A", date: "2026-11-29" };
+    const b = { name: "Half B", date: "2026-12-09" };
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-12-09"), events: [a, b], today: "2026-11-30" })).toBeNull();
+  });
+
+  it("finds a past event from an earlier program's roadmap and events when the current ones no longer hold it", () => {
+    const found = findAfterRaceEvent({
+      roadmap: roadmapTo("2027-02-28"), events: [], today: "2026-12-02",
+      history: [{ roadmap: roadmapTo("2026-11-29", 7), events: [race] }],
+    });
+    expect(found?.key).toBe(eventKey(race));
+  });
+
+  it("prefers the newer passed target over an older event that has a debrief", () => {
+    const old = { name: "Old 10k", date: "2026-10-10" };
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [old, race], today: "2026-11-30", debriefed: [old] })?.key).toBe(eventKey(race));
+  });
+
+  it("keeps an event that already has a debrief doc", () => {
+    expect(findAfterRaceEvent({ roadmap: [], events: [], today: "2026-12-20", debriefed: [race] })?.key).toBe(eventKey(race));
+  });
+
+  it("treats an event moved into the future as upcoming, with no banner (edge 23)", () => {
+    const moved = { name: race.name, date: "2026-12-30" };
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-12-30"), events: [moved], today: "2026-11-30" })).toBeNull();
+  });
+});
+
+describe("recoveryAdjustDays", () => {
+  const adjust = (outcome: string, body: string) => recoveryAdjustDays({ outcome, body } as never);
+
+  it("shortens by two days when fresh, adds none when sore, three when it hurts", () => {
+    expect(adjust("asHoped", "fresh")).toBe(-2);
+    expect(adjust("asHoped", "sore")).toBe(0);
+    expect(adjust("asHoped", "hurts")).toBe(3);
+  });
+
+  it("adds three days for a race not finished, whatever the body says (Q1)", () => {
+    expect(adjust("didNotFinish", "fresh")).toBe(3);
+    expect(adjust("didNotFinish", "sore")).toBe(3);
+    expect(adjust("didNotFinish", "hurts")).toBe(3);
+  });
+
+  it("does not change length by how the race went alone", () => {
+    expect(adjust("better", "sore")).toBe(0);
+    expect(adjust("tougher", "sore")).toBe(0);
+  });
+});
+
+describe("groupAdjustment (Q2: most careful answer wins)", () => {
+  const a = (outcome: string, body: string) => ({ outcome, body }) as never;
+
+  it("adds three days if anyone hurts or did not finish", () => {
+    expect(groupAdjustment([a("asHoped", "fresh"), a("asHoped", "hurts")])).toBe(3);
+    expect(groupAdjustment([a("asHoped", "fresh"), a("didNotFinish", "fresh")])).toBe(3);
+  });
+
+  it("shortens by two only when everyone who answered said fresh", () => {
+    expect(groupAdjustment([a("asHoped", "fresh"), a("better", "fresh")])).toBe(-2);
+    expect(groupAdjustment([a("asHoped", "fresh"), a("asHoped", "sore")])).toBe(0);
+  });
+
+  it("ignores members who did not answer, and changes nothing with no answers (edge 19)", () => {
+    expect(groupAdjustment([a("asHoped", "fresh")])).toBe(-2);
+    expect(groupAdjustment([])).toBe(0);
+  });
+});
+
+describe("adjustedRecoveryEnd", () => {
+  const end = (over: Partial<Parameters<typeof adjustedRecoveryEnd>[0]>) =>
+    adjustedRecoveryEnd({ lastDay: "2026-11-29", baseDays: 7, adjustDays: 0, today: "2026-11-30", nextEventDate: null, ...over });
+
+  it("adds the adjustment to the base length from the last day (edge 8)", () => {
+    expect(end({ adjustDays: 3 })).toBe("2026-12-09");
+    expect(end({ adjustDays: 0 })).toBe("2026-12-06");
+  });
+
+  it("shortens when fresh (edge 9)", () => {
+    expect(end({ adjustDays: -2 })).toBe("2026-12-04");
+  });
+
+  it("never ends before today", () => {
+    expect(end({ adjustDays: -2, today: "2026-12-08" })).toBe("2026-12-08");
+  });
+
+  it("keeps the three-day minimum and the 21-day maximum (edge 10)", () => {
+    expect(end({ baseDays: 3, adjustDays: -2 })).toBe("2026-12-02");
+    expect(end({ baseDays: 20, adjustDays: 3 })).toBe("2026-12-20");
+  });
+
+  it("is recomputed from the base length, so edits do not stack (edge 11)", () => {
+    const first = end({ adjustDays: -2 });
+    const second = end({ adjustDays: 3 });
+    expect(first).toBe("2026-12-04");
+    expect(second).toBe("2026-12-09");
+    expect(end({ adjustDays: 3 })).toBe(second);
+  });
+
+  it("stops short of the next event's lead-up", () => {
+    expect(end({ adjustDays: 3, nextEventDate: "2026-12-20" })).toBe("2026-12-05");
+  });
+
+  it("makes no change when the next event leaves no room (edge 15)", () => {
+    expect(end({ adjustDays: 3, nextEventDate: "2026-12-09" })).toBeNull();
+  });
+});
+
+describe("didNotRaceRecoveryEnd (edge 7)", () => {
+  it("ends recovery today", () => {
+    expect(didNotRaceRecoveryEnd({ today: "2026-11-30", body: "fresh" })).toBe("2026-11-30");
+    expect(didNotRaceRecoveryEnd({ today: "2026-11-30", body: "sore" })).toBe("2026-11-30");
+  });
+
+  it("gives three easy days counting today when something hurts", () => {
+    expect(didNotRaceRecoveryEnd({ today: "2026-11-30", body: "hurts" })).toBe("2026-12-02");
+  });
+});
+
+describe("nextGoalOpen", () => {
+  const e = { date: "2026-11-29", endDate: null };
+  const open = (events: Array<{ name: string; date?: string | null; endDate?: string | null }>, nextGoal: unknown = null, today = "2026-11-30") =>
+    nextGoalOpen({ event: e, events, today, nextGoal: nextGoal as never });
+
+  it("is open with no later event and nothing recorded", () => {
+    expect(open([race])).toBe(true);
+  });
+
+  it("closes when an upcoming event after the race exists (edges 15, 21)", () => {
+    expect(open([race, { name: "B", date: "2026-12-09" }])).toBe(false);
+  });
+
+  it("stays open for an event before the race's last day or already past", () => {
+    expect(open([race, { name: "Old", date: "2026-10-01" }])).toBe(true);
+    expect(open([race, { name: "Past", date: "2026-12-02" }], null, "2026-12-05")).toBe(true);
+  });
+
+  it("closes once a choice is recorded, including no event (edge 20)", () => {
+    expect(open([race], { choice: "noEvent", at: "x" })).toBe(false);
+    expect(open([race], { choice: "event", at: "x" })).toBe(false);
+  });
+
+  it("stays open after a skip", () => {
+    expect(open([race], null)).toBe(true);
+  });
+});
+
+describe("debriefNextLine", () => {
+  const line = (next: string, recoveryEnd: string | null, nextEvent: { name: string; date: string } | null = null) =>
+    debriefNextLine({ next: next as never, recoveryEnd, nextEvent });
+
+  it("names the recovery end date when recovery is built", () => {
+    expect(line("keepFit", "2026-12-06")).toContain(shortDate("2026-12-06"));
+    expect(line("takeBreak", "2026-12-06")).toContain(shortDate("2026-12-06"));
+  });
+
+  it("names no date when recovery is not built yet (edge 12)", () => {
+    for (const next of ["anotherEvent", "keepFit", "takeBreak"]) {
+      expect(line(next, null)).not.toMatch(/\d/);
+    }
+  });
+
+  it("is short and plain, and never blames", () => {
+    for (const next of ["anotherEvent", "keepFit", "takeBreak"]) {
+      const text = line(next, "2026-12-06");
+      expect(text.length).toBeLessThanOrEqual(200);
+      expect(text).not.toMatch(/\b(should have|your fault|failed|mistake)\b/i);
+    }
+  });
+
+  it("mentions the next event when there is one", () => {
+    expect(line("anotherEvent", "2026-12-06", { name: "Half B", date: "2026-12-30" })).toContain("Half B");
+  });
+});
