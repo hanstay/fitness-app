@@ -5,7 +5,9 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { moveProgramDay } from "../src/feedback/moveDay";
-import { moveWeekDays } from "../src/lib/moveDay";
+import { moveWeekDays, type DayMoves } from "../src/lib/moveDay";
+import { WEEKDAYS } from "../src/lib/days";
+import type { Week } from "../src/lib/recovery";
 import { easyDaysPlan, easyDaysWeek } from "../src/lib/easyDays";
 
 const db = getTestDb();
@@ -14,8 +16,8 @@ type Callable = { run(req: unknown): Promise<unknown> };
 const call = (uid: string, data: unknown) => (moveProgramDay as unknown as Callable).run({ auth: { uid }, data });
 
 const ex = (name: string) => ({ name, sets: 3, reps: "8", rir: "2", rest_seconds: 90, load_note: null, substitution_note: null });
-const week = () => ({
-  weeklyStructure: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => ({
+const week = (): Week => ({
+  weeklyStructure: WEEKDAYS.map((day) => ({
     day, focus: day === "Monday" ? "Lower" : day === "Thursday" ? "Upper" : "Rest", note: null,
   })),
   sessions: [
@@ -66,7 +68,7 @@ beforeEach(async () => {
 });
 
 // Monday's session dragged to Wednesday: Tuesday and Wednesday shift up a day.
-const mondayToWednesday = { Monday: "Wednesday", Tuesday: "Monday", Wednesday: "Tuesday" };
+const mondayToWednesday: DayMoves = { Monday: "Wednesday", Tuesday: "Monday", Wednesday: "Tuesday" };
 
 describe("moveProgramDay on a personal plan", () => {
   it("moves the day's sessions, swaps and waiting notes", async () => {
@@ -152,7 +154,7 @@ describe("moveProgramDay on a group plan", () => {
     const ref = await seedGroup();
     const easy = withEasyWindow("2026-12-03", "2026-12-04");
     await ref.update({ ...easy.week, easyDays: easy.easyDays });
-    const moves = { Monday: "Thursday", Thursday: "Friday", Friday: "Monday" };
+    const moves: DayMoves = { Monday: "Thursday", Thursday: "Friday", Friday: "Monday" };
 
     await call("lead", { programId: ref.id, moves });
 

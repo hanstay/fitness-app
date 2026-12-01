@@ -13,6 +13,8 @@ import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
 import { claimGroupGeneration, releaseGroupGeneration } from "../src/generate/groupGenerationClaim";
 import { weekWithoutEasyDays } from "../src/lib/easyDays";
 
+type EasyWeek = Parameters<typeof weekWithoutEasyDays>[0];
+
 // vi.mock calls are hoisted above imports by Vitest, so this takes effect
 // before generateProgram.ts (and its groupProgram.ts import) load claude.ts.
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
@@ -680,7 +682,7 @@ describe("easy days after a group's tune-up race", () => {
       expect(shared.easyDays.weekdays).toEqual(["Thursday", "Friday", "Saturday"]);
       expect(shared.sessions.find((s: { day: string }) => s.day === "Tuesday")).toEqual(fresh.sessions[1]);
       expect(shared.easyDays.replaced.sessions).toEqual(fresh.sessions.filter((s) => ["Thursday", "Friday", "Saturday"].includes(s.day)));
-      expect(weekWithoutEasyDays(shared, shared.easyDays).sessions).toEqual(fresh.sessions);
+      expect(weekWithoutEasyDays(shared as unknown as EasyWeek, shared.easyDays).sessions).toEqual(fresh.sessions);
       expect(shared.running.pacesNote).toBe(
         "Easy days after Half, until Sat 19 Sep. Zone 1–2, conversational effort. Keep it easy.\nFresh paces.");
       const skeletonLine = mockExtractStructuredJson.mock.calls[1][0].userText.split("match days/exercise names exactly):\n")[1].split("\n")[0];
@@ -716,7 +718,7 @@ describe("easy days after a group's tune-up race", () => {
       }
       return defaultFixtureResponse(params);
     });
-    const tuesday = (sessions: Array<{ day: string }>) => sessions.find((s) => s.day === "Tuesday") as { label: string; exercises: Array<{ load_note: string | null }> };
+    const tuesday = (sessions: Array<{ day: string }>) => sessions.find((s) => s.day === "Tuesday") as unknown as { label: string; exercises: Array<{ load_note: string | null }> };
 
     try {
       vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));

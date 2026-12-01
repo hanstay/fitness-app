@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
-  withEasyDays,
+  withEasyDays, type Week,
 } from "../src/lib/recovery";
 import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays } from "../src/lib/easyDays";
 import { programSchema } from "../src/lib/schemas";
@@ -222,7 +222,7 @@ describe("recoveryProgram", () => {
 
 describe("easy days after a tune-up", () => {
   const exercise = { name: "Squat", sets: 5, reps: "5", rir: "2", rest_seconds: 180, load_note: "100kg", substitution_note: null };
-  const coachWeek = {
+  const coachWeek: Week = {
     weeklyStructure: [
       { day: "Monday", focus: "Intervals", note: null },
       { day: "Tuesday", focus: "Lower", note: null },
@@ -232,7 +232,7 @@ describe("easy days after a tune-up", () => {
       { day: "Saturday", focus: "Long run", note: null },
       { day: "Sunday", focus: "Rest", note: null },
     ],
-    sessions: ["Monday", "Tuesday", "Thursday", "Saturday"].map((day) => ({ day, label: `${day} hard`, focus_note: null, exercises: [exercise] })),
+    sessions: (["Monday", "Tuesday", "Thursday", "Saturday"] as const).map((day) => ({ day, label: `${day} hard`, focus_note: null, exercises: [exercise] })),
   };
 
   it("spans the days after the event's last day for its recovery length, and none with no room", () => {
@@ -297,7 +297,7 @@ describe("easy days after a tune-up", () => {
     const running = { pacesNote: "Easy 6:00/km.", sessions: [] };
     const first = easyDaysWeek({ ...coachWeek, running }, null, easyDaysPlan(half, window, "2026-10-26"), schedule);
     expect(first.easyDays?.weekdays).toEqual(["Monday", "Tuesday", "Wednesday"]);
-    expect(first.week.running.pacesNote).toBe("Easy days after Half, until Wed 28 Oct. Zone 1–2, conversational effort. Keep it easy.\nEasy 6:00/km.");
+    expect(first.week.running?.pacesNote).toBe("Easy days after Half, until Wed 28 Oct. Zone 1–2, conversational effort. Keep it easy.\nEasy 6:00/km.");
     expect(weekWithoutEasyDays(first.week, first.easyDays).sessions).toEqual(coachWeek.sessions);
 
     const second = easyDaysWeek(first.week, first.easyDays, easyDaysPlan(half, window, "2026-10-28"), schedule);

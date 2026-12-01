@@ -53,8 +53,8 @@ describe("applySessionLoads", () => {
     const sessions = [
       { day: "Tue", label: "Club run (easy)", focus_note: null, exercises: [ex("Club run")] },
       { day: "Friday", label: "Run", focus_note: null, exercises: [ex("Club run")] },
-    ];
-    const loads = [
+    ] as unknown as SessionOutput[];
+    const loads: SessionLoadsOutput = [
       { day: "Tuesday", exercises: [{ name: "Club run", load_note: "6x800m" }] },
       { day: "Friday", exercises: [{ name: "Club run", load_note: "steady" }] },
     ];

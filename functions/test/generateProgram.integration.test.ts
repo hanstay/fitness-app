@@ -9,6 +9,8 @@ import { runGenerateProgram } from "../src/generate/generateProgram";
 import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
 import { weekWithoutEasyDays } from "../src/lib/easyDays";
 
+type EasyWeek = Parameters<typeof weekWithoutEasyDays>[0];
+
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/claude", () => ({
   extractStructuredJson: mockExtractStructuredJson,
@@ -570,7 +572,7 @@ describe("easy days after a tune-up race", () => {
     await seedTuneUp("e1", tuneUpEvents, [build]);
     const running = { pacesNote: "Easy runs at 6:00/km.", sessions: [] };
     mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
-      params.toolName === "record_program_update" ? { ...(await defaultFixtureResponse(params)), running } : defaultFixtureResponse(params));
+      params.toolName === "record_program_update" ? { ...(await defaultFixtureResponse(params) as object), running } : defaultFixtureResponse(params));
 
     const result = await runGenerateProgram("e1");
 
@@ -734,7 +736,7 @@ describe("easy days after a tune-up race", () => {
     ]);
     expect(p.sessions[1]).toEqual(schedule.sessions[1]);
     expect(p.easyDays.replaced.sessions).toEqual(schedule.sessions.filter((s) => s.day === "Thursday" || s.day === "Friday"));
-    const coachWeek = weekWithoutEasyDays(p, p.easyDays);
+    const coachWeek = weekWithoutEasyDays(p as unknown as EasyWeek, p.easyDays);
     expect(coachWeek.sessions).toEqual(schedule.sessions);
     expect(coachWeek.weeklyStructure).toEqual(schedule.weeklyStructure);
     expect(p.running.pacesNote).toBe(
