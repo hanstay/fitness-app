@@ -774,3 +774,34 @@ describe("a past debrief's page", () => {
     }
   });
 });
+
+describe("nextGoalPastEvents", () => {
+  const pastEvents = (p: unknown) => (afterRaceViewModule as unknown as { nextGoalPastEvents: (p: unknown) => Array<{ eventKey: string }> }).nextGoalPastEvents(p);
+  const row = (i: number, status: string | null = "answered") => ({ eventKey: `k${i}`, name: `Race ${i}`, date: "2026-01-01", status, finishTimeMinutes: 60 });
+
+  it("lists at most five answered events, in the order given", () => {
+    const list = Array.from({ length: 50 }, (_, i) => row(i));
+    expect(pastEvents(list).map((d) => d.eventKey)).toEqual(["k0", "k1", "k2", "k3", "k4"]);
+  });
+
+  it("leaves out skipped, race-not-run and unanswered debriefs before counting five", () => {
+    const list = [row(0, "skipped"), row(1, "didNotRace"), row(2, null), row(3), row(4), row(5), row(6), row(7), row(8)];
+    expect(pastEvents(list).map((d) => d.eventKey)).toEqual(["k3", "k4", "k5", "k6", "k7"]);
+  });
+
+  it("is empty with no list", () => {
+    expect(pastEvents(undefined)).toEqual([]);
+    expect(pastEvents(null)).toEqual([]);
+  });
+});
+
+describe("datesWithYear for a past debrief's subtitle", () => {
+  const withYear = (e: unknown) => (afterRaceViewModule as unknown as { datesWithYear: (e: unknown) => string }).datesWithYear(e);
+
+  it("shows the year for one day, a range within a month, across months and across years", () => {
+    expect(withYear({ date: "2026-05-10", endDate: null })).toBe("10 May 2026");
+    expect(withYear({ date: "2026-12-05", endDate: "2026-12-07" })).toBe("5 – 7 Dec 2026");
+    expect(withYear({ date: "2025-10-30", endDate: "2025-11-01" })).toBe("30 Oct – 1 Nov 2025");
+    expect(withYear({ date: "2025-12-30", endDate: "2026-01-02" })).toBe("30 Dec 2025 – 2 Jan 2026");
+  });
+});
