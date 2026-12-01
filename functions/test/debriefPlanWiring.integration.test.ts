@@ -530,3 +530,11 @@ describe("group", () => {
     expect((await db.doc(`groups/g-ended/afterRace/${GKEY}`).get()).get("recovery")).toEqual(recordBefore);
   });
 });
+
+describe("solo: with no debrief, the first Recover & Reset build keeps its base length", () => {
+  it("is not cut short by an upcoming event that has only an end date", async () => {
+    await seedSolo("nb1", { events: [RACE, { name: "Trail Week", endDate: "2026-12-17" }] });
+    await runGenerateProgram("nb1");
+    expect(recoveryPhase(await activeSolo("nb1"))).toMatchObject({ startDate: "2026-11-30", endDate: "2026-12-06" });
+  });
+});
