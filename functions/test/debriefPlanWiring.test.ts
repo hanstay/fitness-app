@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { decideRegen, phaseDates } from "../src/lib/programDecisions";
+import * as afterRace from "../src/lib/afterRace";
 import { plannedRecovery } from "../src/lib/afterRace";
 
 const phase = (name: string, start: string, end: string) => ({ phase: name, ...phaseDates(start, end) });
@@ -87,5 +88,13 @@ describe("plannedRecovery, the length the first Recover & Reset build uses", () 
   it("keeps the first base length when recomputed, so edits don't stack", () => {
     const stored = { baseDays: 7, baseEnd: "2026-12-06" };
     expect(plan([answer("asHoped", "hurts")], { stored, phaseEnd: "2026-12-09" }).appliedEnd).toBe("2026-12-09");
+  });
+});
+
+describe("the injury note label", () => {
+  it("is exported so the prompt and its tests share one wording", () => {
+    const label = (afterRace as unknown as { INJURY_NOTE_LABEL?: unknown }).INJURY_NOTE_LABEL;
+    expect(typeof label).toBe("string");
+    expect(label).not.toBe("");
   });
 });
