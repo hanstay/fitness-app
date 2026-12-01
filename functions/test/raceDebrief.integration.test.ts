@@ -491,6 +491,11 @@ describe("setNextGoal for a solo athlete", () => {
     expect((await call(getAfterRace, "n1d", { timeZone: SG })).nextGoal.show).toBe(true);
   });
 
+  it("shows the next goal card before the debrief is answered or skipped", async () => {
+    await seedSolo("n1e");
+    expect((await call(getAfterRace, "n1e", { timeZone: SG })).nextGoal.show).toBe(true);
+  });
+
   it("keeps both events when two are added at once", async () => {
     await seedSolo("n1c");
     await Promise.all([
@@ -652,6 +657,12 @@ describe("a group's race debrief", () => {
     expect(member.role).toBe("member");
     expect(member.nextGoal).toMatchObject({ show: false, waiting: true, myPick: "anotherEvent" });
     expect(member.nextGoal.picks).toBeUndefined();
+  });
+
+  it("shows the leader the card and a member the waiting state before any debrief exists", async () => {
+    await seedGroup();
+    expect((await viewOf("lead", PAGO)).nextGoal).toMatchObject({ show: true });
+    expect((await viewOf("mem", PAGO)).nextGoal).toMatchObject({ show: false, waiting: true });
   });
 
   it("lets only the leader set the group's next goal (edge 18)", async () => {
