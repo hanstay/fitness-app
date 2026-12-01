@@ -12,6 +12,7 @@ import { DayMoves, moveWeekDays, fixedSessionMoved, moveDayName, readMoves, swap
 import { SwapRecord } from "../lib/exerciseSwap";
 import { SessionLoadsOutput } from "../lib/schemas";
 import { isStaleGeneration } from "../lib/staleGeneration";
+import { StoredEasyDays, easyDaysMoved } from "../lib/easyDays";
 
 const PLAN_REPLACED = "Your plan has changed since this page loaded. Reload it and try again.";
 
@@ -19,6 +20,11 @@ const asWeekday = (v: unknown): Weekday => {
   const day = typeof v === "string" && (WEEKDAYS as readonly string[]).includes(v) ? (v as Weekday) : null;
   if (!day) throw new HttpsError("invalid-argument", "Pick a day of the week.");
   return day;
+};
+
+const movedEasyDays = (program: DocumentSnapshot, moves: DayMoves) => {
+  const easyDays = program.get("easyDays") as StoredEasyDays | undefined;
+  return easyDays ? { easyDays: easyDaysMoved(easyDays, moves) } : {};
 };
 
 const updating = (summary: DocumentSnapshot) =>
@@ -97,6 +103,7 @@ async function movePersonalDay(db: Firestore, uid: string, programId: string, mo
     tx.update(programRef, {
       ...week,
       swaps: withDaysMoved((program.get("swaps") ?? []) as SwapRecord[], moves),
+      ...movedEasyDays(program, moves),
       weekEditedAt: FieldValue.serverTimestamp(),
     });
     writeNotes();
@@ -130,7 +137,7 @@ async function moveGroupDay(db: Firestore, uid: string, groupId: string, program
     }
 
     const writeNotes = await moveWaitingNotes(db, tx, following.map((s) => s.ref.parent.parent!.id), moves);
-    tx.update(programRef, { ...week, weekEditedAt: FieldValue.serverTimestamp() });
+    tx.update(programRef, { ...week, ...movedEasyDays(program, moves), weekEditedAt: FieldValue.serverTimestamp() });
     // Loads written for an earlier shared week no longer match it either way.
     for (const member of members) {
       if (!member.exists || member.get("groupProgramId") !== programId) continue;

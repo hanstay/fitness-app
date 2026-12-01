@@ -574,7 +574,7 @@ describe("group generation", () => {
 });
 
 describe("easy days after a group's tune-up race", () => {
-  it("lays easy days over the shared week, keeps them across members' updates, and restores the week once they're over", async () => {
+  it("lays easy days over the shared week and puts them back in code, with no extra AI calls", async () => {
     const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
     const build = { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-11-29" };
     await seedGroup("ge", ["a", "b"], { events: [{ name: "Half", date: "2026-09-12" }, { name: "Marathon", date: "2026-11-29" }] });
@@ -585,32 +585,42 @@ describe("easy days after a group's tune-up race", () => {
     mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
       params.toolName === "record_group_program" ? { ...fixture, roadmap: [build] } : defaultFixtureResponse(params));
     const activeShared = async () => (await db.collection("groups/ge/programs").where("status", "==", "active").get()).docs[0].data();
-
-    await runGenerateProgram("a");
-
-    const shared = await activeShared();
-    expect(shared.easyDays.weekdays).toEqual(["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
     const easyLabels = new Set(["Easy aerobic + mobility", "Mobility + light technique"]);
-    for (const s of shared.sessions.filter((s: { day: string }) => shared.easyDays.weekdays.includes(s.day))) {
-      expect(easyLabels.has(s.label) || s.label.endsWith("(easy)")).toBe(true);
+    const toolNames = () => mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName);
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      const before = await activeShared();
+      vi.setSystemTime(PINNED_NOW);
+      mockExtractStructuredJson.mockClear();
+
+      await runGenerateProgram("b");
+
+      expect(toolNames()).toEqual(["record_member_layer"]);
+      const shared = await activeShared();
+      expect(shared.easyDays.weekdays).toEqual(["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
+      for (const s of shared.sessions.filter((s: { day: string }) => shared.easyDays.weekdays.includes(s.day))) {
+        expect(easyLabels.has(s.label) || s.label.endsWith("(easy)")).toBe(true);
+      }
+      expect(shared.running.pacesNote).toContain("Easy days after Half, until Sat 19 Sep.");
+      expect((await db.doc("groups/ge/members/b").get()).data()?.changeSummary?.[0]).toBe("Easy days after Half, until Sat 19 Sep.");
+      const skeletonLine = mockExtractStructuredJson.mock.calls[0][0].userText.split("match days/exercise names exactly):\n")[1].split("\n")[0];
+      const skeletonNames = JSON.parse(skeletonLine).map((s: { exercises: Array<{ name: string }> }) => s.exercises.map((e) => e.name));
+      expect(skeletonNames).toEqual(before.sessions.map((s: { exercises: Array<{ name: string }> }) => s.exercises.map((e) => e.name)));
+
+      vi.setSystemTime(new Date("2026-09-21T00:00:00Z"));
+      mockExtractStructuredJson.mockClear();
+      await runGenerateProgram("b");
+
+      expect(toolNames()).toEqual(["record_member_layer"]);
+      const restored = await activeShared();
+      expect(restored).not.toHaveProperty("easyDays");
+      expect(restored.sessions).toEqual(before.sessions);
+      expect(restored.weeklyStructure).toEqual(before.weeklyStructure);
+      expect(restored.running).toEqual(before.running);
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
     }
-    const prompt = mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_group_program")![0].userText;
-    expect(prompt).toContain("Easy days after Half: Tuesday 2026-09-15");
-
-    mockExtractStructuredJson.mockClear();
-    await runGenerateProgram("b");
-    expect(mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName)).toEqual(["record_member_layer"]);
-    expect((await db.doc("groups/ge/members/b").get()).data()?.changeSummary?.[0]).toBe("Easy days until 19 Sept after Half.");
-
-    vi.setSystemTime(new Date("2026-09-21T00:00:00Z"));
-    mockExtractStructuredJson.mockClear();
-    await runGenerateProgram("b");
-    vi.setSystemTime(PINNED_NOW);
-
-    expect(mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName)).toEqual(["record_group_program", "record_member_layer"]);
-    const restored = await activeShared();
-    expect(restored).not.toHaveProperty("easyDays");
-    expect(restored.roadmap).toEqual([build]);
-    expect(restored.sessions.some((s: { label: string }) => easyLabels.has(s.label))).toBe(false);
   });
 });

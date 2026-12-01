@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
-  withEasyDays, easyWindow, easyDatesInWeek, easyDaysChangeSummary,
+  withEasyDays,
 } from "../src/lib/recovery";
+import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, weekWithoutEasyDays } from "../src/lib/easyDays";
 import { programSchema } from "../src/lib/schemas";
 
 describe("recoveryLengthDays", () => {
@@ -235,15 +236,16 @@ describe("easy days after a tune-up", () => {
   };
 
   it("spans the days after the event's last day for its recovery length, and none with no room", () => {
-    expect(easyWindow({ name: "Half", date: "2026-10-25" }, 9)).toEqual({ start: "2026-10-26", end: "2026-11-03" });
-    expect(easyWindow({ name: "Stage race", date: "2026-10-23", endDate: "2026-10-25" }, 3)).toEqual({ start: "2026-10-26", end: "2026-10-28" });
-    expect(easyWindow({ name: "Half", date: "2026-10-25" }, 0)).toBeNull();
+    expect(easyWindow("2026-10-25", 9)).toEqual({ start: "2026-10-26", end: "2026-11-03" });
+    expect(easyWindow("2026-10-25", 0)).toBeNull();
   });
 
   it("takes only the window's dates within the seven days from the week's start", () => {
     const window = { start: "2026-10-26", end: "2026-11-03" };
-    expect(easyDatesInWeek(window, "2026-10-30")).toEqual(["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]);
-    expect(easyDatesInWeek(window, "2026-11-04")).toEqual([]);
+    const half = { name: "Half", date: "2026-10-25" };
+    expect(easyDaysPlan(half, window, "2026-10-30")?.dates).toEqual(["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]);
+    expect(easyDaysPlan(half, window, "2026-10-30")?.weekdays).toEqual(["Monday", "Tuesday", "Friday", "Saturday", "Sunday"]);
+    expect(easyDaysPlan(half, window, "2026-11-04")).toBeNull();
   });
 
   it("replaces training on the easy days, keeps fixed sessions easy, and leaves the other days as the coach wrote them", () => {
@@ -263,6 +265,26 @@ describe("easy days after a tune-up", () => {
   });
 
   it("summarises the window in neutral words", () => {
-    expect(easyDaysChangeSummary("Half Marathon", { start: "2026-10-26", end: "2026-11-03" })).toBe("Easy days until 3 Nov after Half Marathon.");
+    expect(easyDaysChangeSummary({ eventName: "Half Marathon", window: { start: "2026-12-01", end: "2026-12-10" } }))
+      .toBe("Easy days after Half Marathon, until Thu 10 Dec.");
+  });
+
+  it("keeps the coach's days to put back, and puts each back in code as it leaves the window", () => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const half = { name: "Half", date: "2026-10-25" };
+    const window = { start: "2026-10-26", end: "2026-10-28" };
+    const running = { pacesNote: "Easy 6:00/km.", sessions: [] };
+    const first = easyDaysWeek({ ...coachWeek, running }, null, easyDaysPlan(half, window, "2026-10-26"), schedule);
+    expect(first.easyDays?.weekdays).toEqual(["Monday", "Tuesday", "Wednesday"]);
+    expect(first.week.running.pacesNote).toBe("Easy days after Half, until Wed 28 Oct. Zone 1–2, conversational effort. Keep it easy.\nEasy 6:00/km.");
+    expect(weekWithoutEasyDays(first.week, first.easyDays).sessions).toEqual(coachWeek.sessions);
+
+    const second = easyDaysWeek(first.week, first.easyDays, easyDaysPlan(half, window, "2026-10-28"), schedule);
+    expect(second.easyDays?.weekdays).toEqual(["Wednesday"]);
+    expect(second.week.sessions.map((s) => s.label)).toEqual(["Monday hard", "Tuesday hard", "Thursday hard", "Saturday hard"]);
+
+    const after = easyDaysWeek(second.week, second.easyDays, null, schedule);
+    expect(after.easyDays).toBeNull();
+    expect(after.week).toEqual({ ...coachWeek, running });
   });
 });

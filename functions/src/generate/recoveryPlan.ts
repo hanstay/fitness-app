@@ -1,12 +1,12 @@
 import { Firestore } from "firebase-admin/firestore";
 import { passedEventToRecoverFrom, RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "../lib/eventReconciliation";
-import { addDays, weekdayOf } from "../lib/checkinFormat";
-import { WEEKDAYS, Weekday } from "../lib/days";
+import { addDays } from "../lib/checkinFormat";
 import {
-  EasyWindow, MAX_RECOVERY_DAYS, RecoveryEvent, StoredActivity, easyDatesInWeek, easyWindow, eventActivity, lastEventDay, recoveryLengthDays,
+  MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, RecoveryEvent, StoredActivity, eventActivity, lastEventDay, recoveryLengthDays,
   recoveryLengthInput,
 } from "../lib/recovery";
+import { EasyDaysPlan, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
 
 type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
 
@@ -58,37 +58,30 @@ export function recoveryForDecision(recovery: PlannedRecovery | null): { lastEve
   return recovery && { lastEventDay: lastEventDay(recovery.event), days: recovery.days };
 }
 
-export interface PlannedEasyDays {
-  eventName: string;
-  window: EasyWindow;
-  dates: string[];
-  weekdays: Weekday[];
-}
-
 export async function planEasyDays(
   db: Firestore,
   uid: string,
   roadmap: RoadmapPhaseForDecision[] | null | undefined,
   events: PlanEvent[] | null | undefined,
-  today: string
-): Promise<PlannedEasyDays | null> {
+  today: string,
+  stored: StoredEasyDays | null | undefined
+): Promise<EasyDaysPlan | null> {
   const recovering = passedEventToRecoverFrom(roadmap, events, today);
+  const upcomingDays = upcomingEvents(events, today).map((e) => e.date ?? lastDayOf(e)).filter((d): d is string => !!d);
+  const isTuneUp = (e: PlanEvent) => {
+    const lastDay = lastDayOf(e) as string;
+    return e !== recovering &&
+      addDays(lastDay, MAX_RECOVERY_DAYS) >= today &&
+      upcomingDays.some((d) => d > lastDay) &&
+      !(roadmap ?? []).some((p) => p.phase === RECOVERY_PHASE_NAME && p.startDate === addDays(lastDay, 1));
+  };
   const tuneUp = pastEvents(events, today)
-    .filter((e) => e !== recovering && addDays(lastDayOf(e) as string, MAX_RECOVERY_DAYS) >= today)
+    .filter(isTuneUp)
     .reduce<PlanEvent | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
   if (!tuneUp) return null;
-  const { event, days } = await recoveryAfter(db, uid, tuneUp, events, today);
-  const window = easyWindow(event, days);
-  const dates = window ? easyDatesInWeek(window, today) : [];
-  if (!window || !dates.length) return null;
-  const weekdays = WEEKDAYS.filter((d) => dates.some((date) => weekdayOf(date) === d));
-  return { eventName: event.name, window, dates, weekdays };
-}
-
-export function sameEasyDays(stored: { weekdays?: string[] } | null | undefined, planned: PlannedEasyDays | null): boolean {
-  return (stored?.weekdays ?? []).join() === (planned?.weekdays ?? []).join();
-}
-
-export function easyDaysNowOver(stored: { weekdays?: string[] } | null | undefined, planned: PlannedEasyDays | null): string[] {
-  return (stored?.weekdays ?? []).filter((d) => !planned?.weekdays.some((w) => w === d));
+  const event = { name: tuneUp.name, date: tuneUp.date ?? (tuneUp.endDate as string) };
+  const window = sameEasyEvent(stored, event)
+    ? stored!.window
+    : easyWindow(lastDayOf(tuneUp) as string, (await recoveryAfter(db, uid, tuneUp, events, today)).days);
+  return easyDaysPlan(event, window, today);
 }
