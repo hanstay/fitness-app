@@ -155,7 +155,7 @@ export function decideRegen(params: {
     ? { mode: "incremental", reason: "weekly update", fromPhaseIndex: phase, targetPhaseIndex: phase }
     : { mode: "rebuild", reason: "this week's days aren't all weekdays", fromPhaseIndex: phase, targetPhaseIndex: phase };
   if (structuralChange) {
-    if (inFinalRecovery(roadmap, from, today)) return weekly(from);
+    if (!force && inFinalRecovery(roadmap, from, today)) return weekly(from);
     return { mode: "full", reason: "goal, events or schedule changed", fromPhaseIndex: from, targetPhaseIndex: from };
   }
 
