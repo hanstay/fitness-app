@@ -20,7 +20,7 @@ import {
 import { eventDates, formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from "../lib/eventReconciliation";
 import { RecoverySchedule, recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
 import {
-  EasyDaysPlan, StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek, sameEasyDays, weekWithoutEasyDays,
+  EasyDaysPlan, StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays,
 } from "../lib/easyDays";
 import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
@@ -247,7 +247,7 @@ async function followedPrescription(
     title: base.title,
     createdAtDate: createdAtMs != null ? localDate(new Date(createdAtMs), timeZone) : null,
     weeklyStructure: base.weeklyStructure,
-    sessions: Array.isArray(sessionLoads) ? applySessionLoads(base.sessions, sessionLoads, baseEasyDays?.weekdays) : base.sessions,
+    sessions: Array.isArray(sessionLoads) ? applySessionLoads(base.sessions, sessionLoads, usableEasyDays(baseEasyDays)?.weekdays) : base.sessions,
   };
 }
 

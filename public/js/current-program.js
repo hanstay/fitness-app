@@ -87,7 +87,7 @@ export async function loadCurrentProgram(uid, summary) {
     const plan = groupPlan(sharedDoc.id, member, feedbackSnap.exists() ? feedbackSnap.data() : null);
     return {
       ...shared,
-      sessions: applySessionLoads(shared.sessions, member?.sessionLoads, shared.easyDays?.weekdays),
+      sessions: applySessionLoads(shared.sessions, member?.sessionLoads, Array.isArray(shared.easyDays?.weekdays) ? shared.easyDays.weekdays : []),
       currentState: member?.currentState ?? null,
       coachNotes: member?.coachNotes ?? null,
       sportNotes: member?.sportNotes ?? null,
