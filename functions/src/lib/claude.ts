@@ -191,6 +191,11 @@ export async function extractStructuredJson<T>(params: ExtractJsonParams<T>): Pr
       }
       lastError = parsed.error.message;
       lastIssues = parsed.error.issues;
+      logger.warn("extractStructuredJson output failed validation", {
+        toolName: params.toolName,
+        attempt,
+        issues: lastIssues.map((issue) => ({ path: issue.path.join("."), code: issue.code })),
+      });
     } else {
       lastError = "Model did not return a tool call.";
       lastIssues = [];
