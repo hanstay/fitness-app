@@ -513,4 +513,20 @@ describe("group", () => {
     expect(prompt).not.toContain("Knee pain");
     expect(prompt).toContain(INJURY_NOTE);
   });
+
+  it("a member's answer saved once the leader's recovery has ended leaves it and its record as they were (member ahead of the leader)", async () => {
+    await seedGroup("g-ended", { timeZone: PAGO });
+    await groupDebrief("a", "g-ended", "answered", answers({ body: "sore" }));
+    await runGenerateProgram("b");
+    const program = await activeGroup("g-ended");
+    const recordBefore = (await db.doc(`groups/g-ended/afterRace/${GKEY}`).get()).get("recovery");
+    expect(recoveryPhase(program.data()).endDate).toBe("2026-09-19");
+    expect(recordBefore).toMatchObject({ appliedEnd: "2026-09-19" });
+
+    setNow("2026-09-20T12:00:00Z");
+    await save("b", GKEY, answers({ body: "hurts" }), KIRITIMATI);
+
+    expect((await program.ref.get()).get("roadmap")).toEqual(program.get("roadmap"));
+    expect((await db.doc(`groups/g-ended/afterRace/${GKEY}`).get()).get("recovery")).toEqual(recordBefore);
+  });
 });
