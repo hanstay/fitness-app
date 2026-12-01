@@ -760,4 +760,24 @@ describe("easy days after a tune-up race", () => {
     expect(result.changeSummary ?? []).not.toContainEqual(expect.stringContaining("Easy days"));
     expect(await activeProgram("e8")).not.toHaveProperty("easyDays");
   });
+
+  it.each([
+    ["stops its easy days where the nearer race's lead-up starts", "2026-12-20", ["Wednesday", "Thursday", "Friday", "Saturday"], "Easy days after Half Marathon, until Sat 5 Dec."],
+    ["drops its easy days when the nearer race leaves no room", "2026-12-10", null, null],
+  ])("a window set for 12 Dec %s", async (_, nearerDate, weekdays, summary) => {
+    await seedTuneUp("e9", tuneUpEvents, [build]);
+    await db.doc("users/e9/activities/a1").update({ training_load: 168 });
+    await runGenerateProgram("e9");
+    expect((await activeProgram("e9")).easyDays.window).toEqual({ start: "2026-11-29", end: "2026-12-12" });
+    await db.doc("users/e9").update({ "athlete.events": [tuneUpEvents[0], { name: "Parkrun Champs", date: nearerDate }, tuneUpEvents[1]] });
+
+    vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    mockExtractStructuredJson.mockClear();
+    const result = await runGenerateProgram("e9");
+
+    const p = await activeProgram("e9");
+    expect(p.easyDays?.weekdays ?? null).toEqual(weekdays);
+    expect((result.changeSummary ?? []).filter((l) => l.startsWith("Easy days"))).toEqual(summary ? [summary] : []);
+    if (!summary) expect(p.sessions.find((s: { day: string }) => s.day === "Tuesday")).toMatchObject({ label: "Lower", exercises: [legPress] });
+  });
 });
