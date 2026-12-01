@@ -747,8 +747,9 @@ describe("easy days after a group's tune-up race", () => {
     await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
     await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
     const activeShared = async () => (await db.collection("groups/gc/programs").where("status", "==", "active").get()).docs[0];
+    let concurrentRun = false;
     mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) => {
-      if (params.toolName === "record_member_layer") {
+      if (params.toolName === "record_member_layer" && concurrentRun) {
         await (await activeShared()).ref.update({ "easyDays.weekdays": ["Wednesday", "Thursday"] });
       }
       return params.toolName === "record_group_program" ? { ...fixture, roadmap: [build] } : defaultFixtureResponse(params);
@@ -757,10 +758,12 @@ describe("easy days after a group's tune-up race", () => {
     try {
       vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
       await runGenerateProgram("a");
-      expect((await activeShared()).data().easyDays.weekdays).toEqual(["Wednesday", "Thursday"]);
-      await (await activeShared()).ref.update({ "easyDays.weekdays": ["Thursday", "Friday", "Saturday", "Monday", "Tuesday"] });
       vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("b");
+      expect((await activeShared()).data().easyDays.weekdays).toEqual(["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
 
+      vi.setSystemTime(new Date("2026-09-17T00:00:00Z"));
+      concurrentRun = true;
       await runGenerateProgram("b");
 
       expect((await activeShared()).data().easyDays.weekdays).toEqual(["Wednesday", "Thursday"]);
