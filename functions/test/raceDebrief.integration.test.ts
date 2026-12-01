@@ -410,6 +410,18 @@ describe("generateRaceDebrief", () => {
     expect(doc.previousDebriefs[0].result).toBe(modelOutput.result);
   });
 
+  it("does not keep a duplicate when two taps generate the same answers' debrief at once", async () => {
+    await seedSolo("g2d");
+    await save("g2d", {});
+    await Promise.all([
+      call(generateRaceDebrief, "g2d", { eventKey: KEY, timeZone: SG }),
+      call(generateRaceDebrief, "g2d", { eventKey: KEY, timeZone: SG }),
+    ]);
+    const doc = (await db.doc(`users/g2d/raceDebriefs/${KEY}`).get()).data()!;
+    expect(doc.previousDebriefs).toHaveLength(0);
+    expect(doc.debrief.result).toBe(modelOutput.result);
+  });
+
   it("is shown as pending until generated, then as sections", async () => {
     await seedSolo("g3s");
     await save("g3s", {});
