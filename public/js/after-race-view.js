@@ -55,7 +55,7 @@ export function basedOnLine(basedOn) {
 
 const SERVER_FAULT_CODES = new Set(["internal", "unavailable", "unknown", "deadline-exceeded"]);
 const PLAIN_FAILURE = "Something went wrong. Try again in a moment.";
-const PLAN_UPDATING = "Your plan is being updated right now";
+const ANSWERS_SAVED = "Your answers are saved";
 
 export function failureMessage(err, fallback = PLAIN_FAILURE) {
   const code = String(err?.code ?? "").replace(/^functions\//, "");
@@ -69,7 +69,7 @@ export function goalSaveFailure(err) {
 
 export function debriefSaveFailure(err) {
   const message = failureMessage(err);
-  return { message, saved: err?.code === "functions/failed-precondition" && message.includes(PLAN_UPDATING) };
+  return { message, saved: err?.code === "functions/failed-precondition" && message.includes(ANSWERS_SAVED) };
 }
 
 export function formatFinishTime(minutes) {

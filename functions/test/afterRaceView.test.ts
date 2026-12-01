@@ -273,12 +273,13 @@ describe("goalSaveFailure", () => {
 });
 
 describe("debriefSaveFailure", () => {
-  const updating = "Your plan is being updated right now. Try again once it's done.";
+  const updating = "Your plan is being updated right now. Your answers are saved. Try again once it's done to change your easy days.";
 
-  it("counts the answers as saved only when the plan is being updated", () => {
+  it("counts the answers as saved only when the server says they are", () => {
     expect(debriefSaveFailure({ code: "functions/failed-precondition", message: updating })).toEqual({ message: updating, saved: true });
     expect(debriefSaveFailure({ code: "functions/failed-precondition", message: "This race isn't in your plan any more. Reload the page." }))
       .toEqual({ message: "This race isn't in your plan any more. Reload the page.", saved: false });
+    expect(debriefSaveFailure({ code: "functions/failed-precondition", message: "Your plan is being updated right now. Try again once it's done." }).saved).toBe(false);
   });
 
   it("does not count other errors as saved", () => {
