@@ -759,6 +759,14 @@ describe("a past debrief's page", () => {
     expect(debriefPageState(v, RACE.key)).toEqual({ mode: "form", event: RACE, answers: null });
   });
 
+  it("opens the current event by its key as the current page, even though the server also lists it in pastDebriefs", () => {
+    const listed = { eventKey: RACE.key, name: RACE.name, date: RACE.date, endDate: null, status: "answered", finishTimeMinutes: 105 };
+    const v = view({ debrief: { status: "answered", answers: { outcome: "asHoped" }, sections: null, pending: true }, pastDebriefs: [listed] });
+    const state = debriefPageState(v, RACE.key);
+    expect(state).toEqual({ mode: "read", event: RACE });
+    expect(state).not.toHaveProperty("past");
+  });
+
   it("offers no past page for a race not run, a skipped or an unanswered debrief", () => {
     const row = { eventKey: "2026-06-01_cccccccccc", name: "City 10K", date: "2026-06-01", endDate: null, finishTimeMinutes: null };
     for (const status of ["didNotRace", "skipped", null]) {

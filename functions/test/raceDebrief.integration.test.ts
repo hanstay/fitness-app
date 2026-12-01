@@ -331,6 +331,30 @@ describe("getAfterRace: the list of past debriefs", () => {
     expect(view.pastDebriefs[0]).toMatchObject({ eventKey: KEY, name: RACE.name, endDate: null, finishTimeMinutes: 118 });
   });
 
+  it("reads the current event's written debrief and next goal as a full document, not from the listed fields, with 60 older debriefs saved", async () => {
+    await seedSolo("l11");
+    await seedDebriefs("l11", 60);
+    await save("l11", { heldBack: "Started too fast on the hills" });
+    await call(generateRaceDebrief, "l11", { eventKey: KEY, timeZone: SG });
+    const nextGoal = { choice: "noEvent", setBy: "l11", at: Timestamp.fromMillis(1_000_000) };
+    const ref = db.doc(`users/l11/raceDebriefs/${KEY}`);
+    await ref.set({ nextGoal }, { merge: true });
+    const before = (await ref.get()).data()!;
+    expect(before.answersHash).toEqual(expect.any(String));
+
+    const view = await call(getAfterRace, "l11", { timeZone: SG });
+    expect(view.debrief).toMatchObject({
+      status: "answered", pending: false, sections: { result: modelOutput.result },
+      answers: { heldBack: "Started too fast on the hills" },
+    });
+    expect(view.nextGoal.show).toBe(false);
+    expect(view.pastDebriefs).toHaveLength(LIST_LIMIT);
+    const after = (await ref.get()).data()!;
+    expect(after.answersHash).toBe(before.answersHash);
+    expect(after.debrief.answersHash).toBe(before.answersHash);
+    expect(after.nextGoal).toEqual(nextGoal);
+  });
+
   describe("for a group member", () => {
     const groupDebrief = (i: number) => debriefDoc(i, { source: "group", groupId: "g1", eventName: `Group race ${i}` });
 
