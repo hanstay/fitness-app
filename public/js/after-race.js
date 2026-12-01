@@ -4,7 +4,7 @@
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import { functions } from "./firebase-init.js";
 import { showToast } from "./ui-messages.js";
-import { afterRaceCards, pastEventLine, pastResultFor } from "./after-race-view.js";
+import { afterRaceCards, goalSaveFailure, pastEventLine, pastResultFor } from "./after-race-view.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -47,7 +47,7 @@ function setGoalHtml(card, pastDebriefs) {
         <input class="input" id="nextGoalDate" type="date" min="${esc(card.minDate)}">
       </div>
       <p class="error-msg" id="nextGoalError" role="alert" hidden></p>
-      <button class="btn full" type="submit">Save and plan</button>
+      <button class="btn full" type="submit">Save goal</button>
     </form>
     <button class="btn secondary full" id="nextGoalNoEvent" type="button" style="margin-top:10px">Train without an event</button>
     ${past.length ? `<p class="muted small" style="margin:16px 0 6px">Past events</p>
@@ -72,11 +72,17 @@ function bindSetGoal(container, card, rerender) {
     btn.classList.add("busy");
     btn.innerHTML = '<span class="spinner"></span> Saving…';
     try {
-      await httpsCallable(functions, "setNextGoal")({ eventKey: card.eventKey, ...payload });
+      await httpsCallable(functions, "setNextGoal")({ eventKey: card.eventKey, timeZone: timeZone(), ...payload });
       showToast(done);
       await rerender();
     } catch (err) {
-      showError(`Couldn't save your next goal: ${err.message || err}`);
+      const failure = goalSaveFailure(err);
+      if (failure.saved) {
+        await rerender();
+        showToast(failure.message);
+        return;
+      }
+      showError(failure.message);
       saveBtn.disabled = noEventBtn.disabled = false;
       btn.classList.remove("busy");
       btn.innerHTML = label;

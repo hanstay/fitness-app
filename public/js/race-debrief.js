@@ -6,7 +6,7 @@ import { requireOnboarded } from "./auth-guard.js";
 import { bindMessages } from "./ui-messages.js";
 import { loadAfterRace, timeZone } from "./after-race.js";
 import {
-  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState,
+  OUTCOMES, BODY, NEXT, eventDates, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine,
 } from "./after-race-view.js";
 
 const session = await requireOnboarded();
@@ -167,6 +167,7 @@ async function renderRead({ event, past }) {
       <h2><span class="dot"></span>${esc(event.name)}</h2>
       ${debriefSections(data).map((s) => `<div class="debrief-part"><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p></div>`).join("")}
     </section>
+    ${basedOnLine(data.basedOn) ? `<p class="muted small">${esc(basedOnLine(data.basedOn))}</p>` : ""}
     ${past ? "" : `<a class="skip-link" href="debrief.html?edit=1">Change your answers</a>`}
     ${goToday}`;
   } catch (err) {

@@ -47,6 +47,16 @@ export function eventDates({ date, endDate }, { weekday = false } = {}) {
 const addDays = (iso, days) => new Date(utcDate(iso).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
 const joinAnd = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
+const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+export function basedOnLine(basedOn) {
+  return basedOn?.length ? `Based on: ${basedOn.map(lower).join(", ")}` : null;
+}
+
+export function goalSaveFailure(err) {
+  const message = err?.message || "Couldn't save your next goal. Try again in a minute.";
+  return { message, saved: err?.code === "functions/failed-precondition" && message.includes("Your goal is saved") };
+}
 
 export function formatFinishTime(minutes) {
   if (minutes == null) return null;
@@ -85,7 +95,7 @@ function bannerCard(event, banner) {
     return {
       kind: "done",
       title: `${event.name} done`,
-      meta: [when, sources.length ? `logged from ${joinAnd(sources)}` : null].filter(Boolean).join(" · "),
+      meta: [when, sources.length ? `${joinAnd(sources.map(lower))} logged` : null].filter(Boolean).join(" · "),
       actions: [{ label: "Do your race debrief", href: "debrief.html", primary: true }],
     };
   }
@@ -115,7 +125,7 @@ function nextGoalCard(view) {
   const isLeader = role === "leader";
   const recovery = recoveryEnd ? `${isLeader ? "Your group is" : "You're"} on a recovery week until ${shortDate(recoveryEnd)}. ` : "";
   const picks = isLeader && nextGoal.picks
-    ? `Members said: ${[
+    ? `Group picks: ${[
       ...PICKS.map((p) => `${p.label} (${nextGoal.picks[p.key] ?? 0})`),
       ...(nextGoal.picks.noAnswer ? [`no answer yet (${nextGoal.picks.noAnswer})`] : []),
     ].join(", ")}`
