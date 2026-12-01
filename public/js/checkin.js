@@ -16,6 +16,7 @@ import { initCheckinQuestions, refreshCheckinQuestions } from "./checkin-questio
 import { loadCurrentProgram } from "./current-program.js";
 import { localToday } from "./events-editor.js";
 import { planUpdateReadiness } from "./plan-update-readiness.js";
+import { renderAfterRace } from "./after-race.js";
 
 const session = await requireOnboarded();
 if (!session) throw new Error("redirecting"); // requireOnboarded already redirected
@@ -24,6 +25,7 @@ const { user } = session;
 /* ---------- shared helpers ---------- */
 
 const { showError, showSuccess, clearMessages } = bindMessages();
+renderAfterRace(document.getElementById("afterRace"), { compact: true });
 const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const setStatus = (id, msg) => { document.getElementById(id).textContent = msg; };
 

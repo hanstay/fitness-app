@@ -30,6 +30,7 @@
 
 <div class="wrap page-content wide">
 
+  <div id="afterRace"></div>
   <div class="callout" id="planNotice" style="display:none; margin:0 0 18px">
     <b>Your plan is updated.</b> <a href="program.html">See what changed →</a>
   </div>
@@ -90,6 +91,7 @@
   import { loadCurrentProgram, sessionsOn } from "./js/current-program.js";
   import { WEEKDAYS, normalizeDay, todayWeekday } from "./js/days.js";
   import { isStale, groupPlan, isUnseenUpdate } from "./js/plan-updates.js";
+  import { renderAfterRace } from "./js/after-race.js";
 
   const session = await requireOnboarded();
   if (!session) throw new Error("redirecting"); // requireOnboarded already redirected
@@ -390,6 +392,10 @@
   });
 
   document.getElementById("signOutBtn").addEventListener("click", () => signOut());
+
+  renderAfterRace(document.getElementById("afterRace")).then(() => {
+    if (location.hash === "#nextGoal") document.getElementById("nextGoal")?.scrollIntoView();
+  });
 </script>
 </body>
 </html>

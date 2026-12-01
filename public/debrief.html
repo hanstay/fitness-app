@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Hybrid Plan">
+<meta name="theme-color" content="#ffffff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<title>Race debrief — Hybrid Training Plan</title>
+<link rel="stylesheet" href="styles/theme.css">
+<style>
+  .debrief-part{margin:0 0 14px}
+  .debrief-part:last-child{margin-bottom:0}
+  .debrief-part h3{margin:0 0 2px; font-size:.78rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--text-secondary)}
+  .debrief-part p{margin:0}
+  .link-btn{background:none; border:0; padding:10px 0; color:var(--text-secondary); font:inherit; font-size:.86rem; font-weight:600; cursor:pointer}
+  .center{text-align:center}
+  [hidden]{display:none !important}
+</style>
+</head>
+<body data-auth="pending">
+<div id="authVeil"><div class="veil-spinner"></div></div>
+
+<header class="hero">
+  <div class="wrap">
+    <h1>Race debrief</h1>
+    <p class="sub" id="debriefSub">Loading…</p>
+  </div>
+</header>
+
+<div class="wrap page-content wide">
+  <div id="errorBox" class="error-msg" style="display:none"></div>
+  <div id="successBox" class="success-msg" style="display:none"></div>
+  <div id="debriefBody"><div class="skeleton skeleton-card"></div></div>
+</div>
+
+<footer class="wrap">
+  Personal training plan · General fitness coaching, not medical advice.
+</footer>
+
+<script type="module" src="js/tab-bar.js"></script>
+<script src="update.js"></script>
+<script type="module" src="js/race-debrief.js"></script>
+</body>
+</html>
