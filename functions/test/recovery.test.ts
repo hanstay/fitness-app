@@ -3,7 +3,7 @@ import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
   withEasyDays,
 } from "../src/lib/recovery";
-import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, weekWithoutEasyDays } from "../src/lib/easyDays";
+import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays } from "../src/lib/easyDays";
 import { programSchema } from "../src/lib/schemas";
 
 describe("recoveryLengthDays", () => {
@@ -262,6 +262,27 @@ describe("easy days after a tune-up", () => {
       "Easy aerobic + mobility", "Hyrox class (easy)", "Rest", "Upper", "Rest", "Long run", "Rest",
     ]);
     expect(programSchema.shape.sessions.safeParse(week.sessions).success).toBe(true);
+  });
+
+  it.each([
+    ["no replaced week", { replaced: undefined }],
+    ["no replaced sessions", { replaced: { weeklyStructure: [] } }],
+    ["replaced sessions that are not a list", { replaced: { weeklyStructure: [], sessions: "Monday hard" } }],
+    ["no replaced structure", { replaced: { sessions: [] } }],
+    ["weekdays that are not a list", { weekdays: "Monday" }],
+    ["no window", { window: undefined }],
+  ])("treats a stored record with %s as absent instead of throwing", (_, damage) => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const half = { name: "Half", date: "2026-10-25" };
+    const entered = easyDaysWeek(coachWeek, null, easyDaysPlan(half, { start: "2026-10-26", end: "2026-10-28" }, "2026-10-26"), schedule);
+    const damaged = { ...entered.easyDays, ...damage } as never;
+
+    expect(usableEasyDays(damaged)).toBeNull();
+    expect(weekWithoutEasyDays(entered.week, damaged)).toEqual(entered.week);
+    expect(sameEasyDays(damaged, null)).toBe(true);
+    expect(easyDaysWeek(entered.week, damaged, null, schedule)).toEqual({ week: entered.week, easyDays: null });
+    const again = easyDaysWeek(coachWeek, damaged, easyDaysPlan(half, { start: "2026-10-26", end: "2026-10-28" }, "2026-10-26"), schedule);
+    expect(again).toEqual(entered);
   });
 
   it("summarises the window in neutral words", () => {
