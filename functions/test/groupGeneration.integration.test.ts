@@ -737,4 +737,35 @@ describe("easy days after a group's tune-up race", () => {
       vi.setSystemTime(PINNED_NOW);
     }
   });
+
+  it("doesn't roll the shared week back when another run changed its easy days while this one ran", async () => {
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const build = { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-11-29" };
+    await seedGroup("gc", ["a", "b"], { events: [{ name: "Half", date: "2026-09-12" }, { name: "Marathon", date: "2026-11-29" }] });
+    await seedMember("a", "a", "gc");
+    await seedMember("b", "b", "gc");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    const activeShared = async () => (await db.collection("groups/gc/programs").where("status", "==", "active").get()).docs[0];
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) => {
+      if (params.toolName === "record_member_layer") {
+        await (await activeShared()).ref.update({ "easyDays.weekdays": ["Wednesday", "Thursday"] });
+      }
+      return params.toolName === "record_group_program" ? { ...fixture, roadmap: [build] } : defaultFixtureResponse(params);
+    });
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      expect((await activeShared()).data().easyDays.weekdays).toEqual(["Wednesday", "Thursday"]);
+      await (await activeShared()).ref.update({ "easyDays.weekdays": ["Thursday", "Friday", "Saturday", "Monday", "Tuesday"] });
+      vi.setSystemTime(PINNED_NOW);
+
+      await runGenerateProgram("b");
+
+      expect((await activeShared()).data().easyDays.weekdays).toEqual(["Wednesday", "Thursday"]);
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
+    }
+  });
 });
