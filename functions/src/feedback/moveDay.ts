@@ -12,7 +12,7 @@ import { DayMoves, moveWeekDays, fixedSessionMoved, moveDayName, readMoves, swap
 import { SwapRecord } from "../lib/exerciseSwap";
 import { SessionLoadsOutput } from "../lib/schemas";
 import { isStaleGeneration } from "../lib/staleGeneration";
-import { StoredEasyDays, easyDaysMoved } from "../lib/easyDays";
+import { StoredEasyDays, easyDaysMoved, usableEasyDays } from "../lib/easyDays";
 
 const PLAN_REPLACED = "Your plan has changed since this page loaded. Reload it and try again.";
 
@@ -23,7 +23,7 @@ const asWeekday = (v: unknown): Weekday => {
 };
 
 const movedEasyDays = (program: DocumentSnapshot, moves: DayMoves) => {
-  const easyDays = program.get("easyDays") as StoredEasyDays | undefined;
+  const easyDays = usableEasyDays(program.get("easyDays") as StoredEasyDays | undefined);
   return easyDays ? { easyDays: easyDaysMoved(easyDays, moves) } : {};
 };
 

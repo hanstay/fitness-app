@@ -25,6 +25,16 @@ export interface StoredEasyDays {
   replaced: Week;
 }
 
+const isList = (value: unknown): boolean => Array.isArray(value);
+
+export function usableEasyDays(stored: StoredEasyDays | null | undefined): StoredEasyDays | null {
+  const ok = !!stored && typeof stored === "object" &&
+    typeof stored.eventName === "string" && typeof stored.eventDate === "string" &&
+    typeof stored.window?.start === "string" && typeof stored.window?.end === "string" &&
+    isList(stored.weekdays) && isList(stored.replaced?.sessions) && isList(stored.replaced?.weeklyStructure);
+  return ok ? stored! : null;
+}
+
 type EasyWeek = Week & { running?: ProgramOutput["running"] };
 
 export function easyWindow(lastDay: string, days: number): EasyWindow | null {
@@ -43,11 +53,14 @@ export function easyDaysPlan(
   return { eventName: event.name, eventDate: event.date, window, dates, weekdays };
 }
 
-export function sameEasyEvent(stored: Pick<StoredEasyDays, "eventName" | "eventDate"> | null | undefined, event: { name: string; date: string }): boolean {
-  return !!stored && stored.eventName === event.name && stored.eventDate === event.date;
+export function sameEasyEvent(stored: StoredEasyDays | null | undefined, event: { name: string; date: string }): boolean {
+  const usable = usableEasyDays(stored);
+  return !!usable && usable.eventName === event.name && usable.eventDate === event.date;
 }
 
-export function sameEasyDays(a: StoredEasyDays | null | undefined, b: StoredEasyDays | null | undefined): boolean {
+export function sameEasyDays(first: StoredEasyDays | null | undefined, second: StoredEasyDays | null | undefined): boolean {
+  const a = usableEasyDays(first);
+  const b = usableEasyDays(second);
   if (!a || !b) return !a && !b;
   return sameEasyEvent(a, { name: b.eventName, date: b.eventDate }) && a.weekdays.join() === b.weekdays.join();
 }
@@ -80,16 +93,18 @@ function daysOf(week: Week, days: Weekday[]): Map<Weekday, Week> {
   }]));
 }
 
-export function weekWithoutEasyDays<T extends EasyWeek>(week: T, stored: StoredEasyDays | null | undefined): T {
+export function weekWithoutEasyDays<T extends EasyWeek>(week: T, storedRecord: StoredEasyDays | null | undefined): T {
+  const stored = usableEasyDays(storedRecord);
   return stored ? withPacesLine(withDaysReplaced(week, daysOf(stored.replaced, stored.weekdays)), stored, null) : week;
 }
 
 export function easyDaysWeek<T extends EasyWeek>(
   week: T,
-  stored: StoredEasyDays | null | undefined,
+  storedRecord: StoredEasyDays | null | undefined,
   plan: EasyDaysPlan | null,
   schedule: RecoverySchedule
 ): { week: T; easyDays: StoredEasyDays | null } {
+  const stored = usableEasyDays(storedRecord);
   const continuing = plan && sameEasyEvent(stored, { name: plan.eventName, date: plan.eventDate }) ? stored! : null;
   const staying = continuing ? plan!.weekdays.filter((d) => continuing.weekdays.includes(d)) : [];
   const leaving = (stored?.weekdays ?? []).filter((d) => !staying.includes(d));
