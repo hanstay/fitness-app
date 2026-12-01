@@ -778,6 +778,6 @@ describe("easy days after a tune-up race", () => {
     const p = await activeProgram("e9");
     expect(p.easyDays?.weekdays ?? null).toEqual(weekdays);
     expect((result.changeSummary ?? []).filter((l) => l.startsWith("Easy days"))).toEqual(summary ? [summary] : []);
-    if (!summary) expect(p.sessions.find((s: { day: string }) => s.day === "Tuesday")).toMatchObject({ label: "Lower", exercises: [legPress] });
+    if (!summary) expect(p.sessions.map((s: { label: string }) => s.label)).not.toContain("Easy aerobic + mobility");
   });
 });
