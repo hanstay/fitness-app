@@ -773,4 +773,35 @@ describe("easy days after a group's tune-up race", () => {
       vi.setSystemTime(PINNED_NOW);
     }
   });
+
+  it.each([
+    ["null", null],
+    ["a string", "Tuesday"],
+    ["an object", { Tuesday: true }],
+  ])("keeps generating for a member when the stored easy-day weekdays are %s", async (_label, damagedWeekdays) => {
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const build = { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-11-29" };
+    await seedGroup("gd", ["a", "b"], { events: [{ name: "Half", date: "2026-09-12" }, { name: "Marathon", date: "2026-11-29" }] });
+    await seedMember("a", "a", "gd");
+    await seedMember("b", "b", "gd");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? { ...fixture, roadmap: [build] } : defaultFixtureResponse(params));
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("b");
+      const active = (await db.collection("groups/gd/programs").where("status", "==", "active").get()).docs[0];
+      await active.ref.update({ "easyDays.weekdays": damagedWeekdays });
+
+      const again = await runGenerateProgram("b");
+
+      expect(again.sessions.length).toBeGreaterThan(0);
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
+    }
+  });
 });
