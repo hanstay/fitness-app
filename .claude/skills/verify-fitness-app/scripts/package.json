@@ -1,0 +1,8 @@
+{
+  "name": "verify-fitness-app-scripts",
+  "private": true,
+  "description": "Browser driver for the verify-fitness-app skill; not an app dependency.",
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
