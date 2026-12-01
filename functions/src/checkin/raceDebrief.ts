@@ -38,7 +38,7 @@ const DEBRIEF_UNAVAILABLE = "Your debrief couldn't be written right now. Try aga
 const LEADER_FALLBACK = "your group leader";
 
 const HISTORY_ROWS = 20;
-const LISTED_DEBRIEFS = 10;
+const LISTED_DEBRIEFS = 50;
 const ANSWER_HISTORY = 5;
 const PREVIOUS_DEBRIEFS = 3;
 const LEAD_UP_WEEKS = 6;
@@ -140,9 +140,13 @@ async function recentPlans(db: Firestore, plan: Plan): Promise<PlanSnapshot[]> {
   return programs.filter((p) => p.exists).map((p) => ({ roadmap: p.get("roadmap") ?? [], events: p.get("events") ?? [] }));
 }
 
-async function listedDebriefs(db: Firestore, uid: string): Promise<DocumentData[]> {
-  const snap = await db.collection(`users/${uid}/raceDebriefs`).orderBy("eventDate", "desc").limit(LISTED_DEBRIEFS).get();
-  return snap.docs.map((d) => d.data());
+async function listedDebriefs(db: Firestore, uid: string): Promise<{ docs: DocumentData[]; more: boolean }> {
+  const snap = await db.collection(`users/${uid}/raceDebriefs`)
+    .orderBy("eventDate", "desc")
+    .select("eventKey", "eventName", "eventDate", "eventEndDate", "status", "answers.finishTimeMinutes")
+    .limit(LISTED_DEBRIEFS + 1)
+    .get();
+  return { docs: snap.docs.slice(0, LISTED_DEBRIEFS).map((d) => d.data()), more: snap.size > LISTED_DEBRIEFS };
 }
 
 const debriefEvent = (d: DocumentData): DatedEvent => ({ name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null });
@@ -159,7 +163,7 @@ async function findEvent(db: Firestore, plan: Plan, debriefs: DocumentData[]): P
 
 async function resolveEvent(db: Firestore, plan: Plan, key: string): Promise<AfterRaceEvent> {
   const [found, stored] = await Promise.all([
-    findEvent(db, plan, await listedDebriefs(db, plan.uid)),
+    listedDebriefs(db, plan.uid).then((listed) => findEvent(db, plan, listed.docs)),
     debriefRef(db, plan.uid, key).get(),
   ]);
   if (found?.key === key) return found;
@@ -414,9 +418,9 @@ export const getAfterRace = onCall(async (request) => {
   const { timeZone } = parse(afterRaceRequestSchema, request.data);
   const db = getFirestore();
   const plan = await loadPlan(db, uid, timeZone);
-  const debriefs = await listedDebriefs(db, uid);
-  const event = await findEvent(db, plan, debriefs);
-  const own = event ? debriefs.find((d) => d.eventKey === event.key) ?? (await debriefRef(db, uid, event.key).get()).data() ?? null : null;
+  const listed = await listedDebriefs(db, uid);
+  const event = await findEvent(db, plan, listed.docs);
+  const own = event ? (await debriefRef(db, uid, event.key).get()).data() ?? null : null;
   const status = (own?.status ?? null) as Status | null;
   const pending = status === "answered" && (!own?.debrief || own.debrief.answersHash !== own.answersHash);
 
@@ -441,10 +445,11 @@ export const getAfterRace = onCall(async (request) => {
     } : null,
     recoveryEnd: event ? recoveryEndIn(plan.roadmap, event) : null,
     nextGoal,
-    pastDebriefs: debriefs.filter((d) => d.status).map((d) => ({
-      eventKey: d.eventKey, name: d.eventName, date: d.eventDate, status: d.status,
+    pastDebriefs: listed.docs.filter((d) => d.status).map((d) => ({
+      eventKey: d.eventKey, name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null, status: d.status,
       finishTimeMinutes: d.answers?.finishTimeMinutes ?? null,
     })),
+    moreDebriefs: listed.more,
   };
 });
 
