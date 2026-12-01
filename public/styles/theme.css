@@ -97,6 +97,15 @@ tr.total td{font-weight:700; border-top:2px solid var(--border); color:var(--tex
 .ex .row{display:flex; justify-content:space-between; gap:12px; align-items:baseline}
 .ex .load{display:inline-block; margin-top:6px; background:var(--bg-tint); color:var(--text-secondary); border:1px solid var(--border); border-radius:7px; padding:2px 8px; font-size:.76rem; font-weight:600}
 .pill{display:inline-block; background:var(--accent-soft); color:var(--accent-dark); border:1px solid #f3cfd0; border-radius:999px; padding:2px 10px; font-size:.72rem; font-weight:700; margin-bottom:8px}
+.event-row{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px}
+.event-row .event-name{flex:1 1 0; min-width:0}
+.event-row .event-date{flex:0 1 auto; width:auto; min-width:0}
+.event-row .pill, .event-row .event-remove{flex:0 0 auto}
+@media (max-width:480px){
+  .event-row .event-name{flex-basis:calc(100% - 72px)}
+  .event-row .event-remove{order:1}
+  .event-row .event-date, .event-row .pill{order:2}
+}
 .pill.past{background:var(--bg-tint); color:var(--text-secondary); border-color:var(--border); margin-bottom:0; font-weight:600}
 
 .callout{border-left:3px solid var(--accent); background:var(--bg-tint); padding:10px 14px; border-radius:0 10px 10px 0; margin:10px 0; font-size:.9rem}
@@ -350,7 +359,5 @@ body[data-auth="ready"] #authVeil{display:none}
 .wrap{padding-left:calc(16px + env(safe-area-inset-left,0px));padding-right:calc(16px + env(safe-area-inset-right,0px))}
 footer{padding-bottom:calc(50px + env(safe-area-inset-bottom,0px))}
 
-/* After a target event: the "done" / "How did it go?" banner on Today,
-   Program and Check-in (js/after-race.js). */
 section.race-banner{border-color:var(--accent); background:var(--accent-soft)}
 section.race-banner .btn-row{margin-top:12px; flex-wrap:wrap}

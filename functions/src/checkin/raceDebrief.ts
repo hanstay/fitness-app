@@ -415,7 +415,7 @@ async function nextGoalView(db: Firestore, plan: Plan, event: AfterRaceEvent | n
   if (!event) return { show: false, waiting: false };
   if (plan.role === "solo") {
     const open = nextGoalOpen({ event, events: plan.events, today: plan.viewerToday, nextGoal: own?.nextGoal });
-    return { show: open && !!own?.status, waiting: false };
+    return { show: open, waiting: false };
   }
   const after = await afterRaceRef(db, plan.groupId!, event.key).get();
   const open = nextGoalOpen({ event, events: plan.events, today: plan.viewerToday, nextGoal: after.get("nextGoal") });
@@ -431,7 +431,7 @@ async function nextGoalView(db: Firestore, plan: Plan, event: AfterRaceEvent | n
     const next: unknown = hasAnswers(d.get("status")) ? d.get("answers.next") : null;
     picks[next === "anotherEvent" || next === "keepFit" || next === "takeBreak" ? next : "noAnswer"]++;
   }
-  return { show: open && !!own?.status, waiting: false, picks };
+  return { show: open, waiting: false, picks };
 }
 
 async function leaderName(db: Firestore, plan: Plan): Promise<string> {

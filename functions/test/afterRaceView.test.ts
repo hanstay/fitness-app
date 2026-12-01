@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   shortDate, eventDates, formatFinishTime, parseFinishTime, debriefFields, debriefAnswers,
-  afterRaceCards, basedOnLine, goalSaveFailure, debriefSections, debriefPageState, pastResultFor, pastEventLine,
+  afterRaceCards, basedOnLine, goalSaveFailure, debriefSaveFailure, failureMessage, debriefSections, debriefPageState, pastResultFor, pastEventLine,
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
 
@@ -269,6 +269,39 @@ describe("goalSaveFailure", () => {
 
   it("falls back to plain words with no message", () => {
     expect(goalSaveFailure(new Error("")).message).toBe("Couldn't save your next goal. Try again in a minute.");
+  });
+});
+
+describe("debriefSaveFailure", () => {
+  const updating = "Your plan is being updated right now. Try again once it's done.";
+
+  it("counts the answers as saved only when the plan is being updated", () => {
+    expect(debriefSaveFailure({ code: "functions/failed-precondition", message: updating })).toEqual({ message: updating, saved: true });
+    expect(debriefSaveFailure({ code: "functions/failed-precondition", message: "This race isn't in your plan any more. Reload the page." }))
+      .toEqual({ message: "This race isn't in your plan any more. Reload the page.", saved: false });
+  });
+
+  it("does not count other errors as saved", () => {
+    expect(debriefSaveFailure({ code: "functions/permission-denied", message: updating }).saved).toBe(false);
+  });
+});
+
+describe("failureMessage", () => {
+  const plain = "Something went wrong. Try again in a moment.";
+
+  it("keeps a message the server wrote for the user", () => {
+    expect(failureMessage({ code: "functions/invalid-argument", message: "Pick a finish time under 24 hours." })).toBe("Pick a finish time under 24 hours.");
+  });
+
+  it("replaces raw server errors with plain words", () => {
+    for (const code of ["internal", "unavailable", "unknown", "deadline-exceeded"]) {
+      expect(failureMessage({ code: `functions/${code}`, message: code })).toBe(plain);
+    }
+  });
+
+  it("falls back when there is no message", () => {
+    expect(failureMessage(new Error(""))).toBe(plain);
+    expect(failureMessage(undefined)).toBe(plain);
   });
 });
 
