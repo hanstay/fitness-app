@@ -5,14 +5,22 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { getAfterRace, saveRaceDebrief, generateRaceDebrief, setNextGoal } from "../src/checkin/raceDebrief";
+import * as logger from "firebase-functions/logger";
 import { eventKey } from "../src/lib/afterRace";
 import { phaseDates } from "../src/lib/programDecisions";
 import { addDays } from "../src/lib/checkinFormat";
 
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
-vi.mock("../src/lib/claude", () => ({
+const mockAnthropicCreate = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/claude", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/claude")>()),
   extractStructuredJson: mockExtractStructuredJson,
   MODEL: "claude-sonnet-5-5",
+}));
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    messages = { create: mockAnthropicCreate };
+  },
 }));
 
 const db = getTestDb();
@@ -391,6 +399,63 @@ describe("generateRaceDebrief", () => {
     expect(doc.debrief).toMatchObject({ result: modelOutput.result, leadUp: null, model: "claude-sonnet-5-5", answersHash: doc.answersHash });
     expect(doc.coach).toEqual({ limiter: "fatigue", evidence: modelOutput.limiter.evidence });
     expect(mockExtractStructuredJson).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with the real model wrapper and a mocked API reply", () => {
+    const reply = (input: unknown) => ({
+      content: [{ type: "tool_use", id: "toolu_1", name: "record_race_debrief", input }],
+      stop_reason: "tool_use",
+      usage: { input_tokens: 900, output_tokens: 650 },
+    });
+    const sentences = (n: number) => Array.from({ length: n }, (_, i) => `Sentence number ${i + 1} describes the run in plain words.`).join(" ");
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof import("../src/lib/claude")>("../src/lib/claude");
+      mockExtractStructuredJson.mockImplementation(actual.extractStructuredJson);
+      mockAnthropicCreate.mockReset();
+      process.env.ANTHROPIC_API_KEY = "test-key";
+    });
+
+    it("saves a reply with 600-character evidence and a 550-character section", async () => {
+      const section = sentences(11).slice(0, 550).replace(/\s\S*$/, ".");
+      const evidence = "Heavy legs from km 12 after the 41 km week. ".repeat(14).trim();
+      expect(evidence.length).toBeGreaterThan(550);
+      mockAnthropicCreate.mockResolvedValue(reply({ ...modelOutput, result: section, limiter: { cause: "fatigue", evidence } }));
+      await seedSolo("lg1");
+      await save("lg1", {});
+      const res = await call(generateRaceDebrief, "lg1", { eventKey: KEY, timeZone: SG });
+      expect(res.sections.result).toBe(section);
+      const doc = (await db.doc(`users/lg1/raceDebriefs/${KEY}`).get()).data()!;
+      expect(doc.coach.evidence).toBe(evidence);
+      expect(mockAnthropicCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it("saves a clipped debrief when the reply has an over-long section and an extra key", async () => {
+      mockAnthropicCreate.mockResolvedValue(reply({ ...modelOutput, wentWell: sentences(30), advice: "rest more" }));
+      await seedSolo("lg2");
+      await save("lg2", {});
+      const res = await call(generateRaceDebrief, "lg2", { eventKey: KEY, timeZone: SG });
+      expect(res.sections.wentWell.length).toBeLessThanOrEqual(800);
+      expect(res.sections.wentWell.endsWith(".")).toBe(true);
+      expect(res.sections).not.toHaveProperty("advice");
+    });
+
+    it("logs only issue paths and codes when the reply fails validation, and returns the same error", async () => {
+      const secret = "SECRET-RACE-TEXT";
+      mockAnthropicCreate.mockResolvedValue(reply({ ...modelOutput, result: "", wentWell: secret }));
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      await seedSolo("lg3");
+      await save("lg3", {});
+      await expect(call(generateRaceDebrief, "lg3", { eventKey: KEY, timeZone: SG })).rejects.toMatchObject({
+        code: "unavailable", message: "Your debrief couldn't be written right now. Try again in a minute.",
+      });
+      const logged = warn.mock.calls.find((c) => JSON.stringify(c).includes("issues"));
+      expect(logged).toBeDefined();
+      expect(JSON.stringify(logged)).toContain('"path":"result"');
+      expect(JSON.stringify(logged)).toContain('"code":"too_small"');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
+      warn.mockRestore();
+    });
   });
 
   it("serves the cached debrief while the answers are the same, and regenerates when they change, keeping the old one", async () => {
