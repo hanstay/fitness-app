@@ -13,7 +13,7 @@ const TABS = [
     icon: '<path d="M8 12h8M3 12h2M19 12h2"/><rect x="5" y="7" width="3" height="10" rx="1"/><rect x="16" y="7" width="3" height="10" rx="1"/>' },
   { page: "meals", label: "Meals", under: [],
     icon: '<path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M10 3.5c-1 1 1 2 0 4M14 3.5c-1 1 1 2 0 4"/>' },
-  { page: "checkin", label: "Check-in", under: [],
+  { page: "checkin", label: "Check-in", under: ["debrief"],
     icon: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>' },
   { page: "profile", label: "Profile", under: [],
     icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' },

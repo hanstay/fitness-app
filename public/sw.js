@@ -1,13 +1,13 @@
 // Offline cache for the training plan PWA.
 // Bump CACHE when you republish updated pages so phones fetch the new version.
-const CACHE = 'trainer-2026-12-01-easy-days';
+const CACHE = 'trainer-2026-12-01-race-debrief-6';
 const ASSETS = [
   './', 'login.html', 'onboarding.html', 'dashboard.html', 'program.html', 'meals.html', 'profile.html',
   'styles/theme.css',
   'js/firebase-init.js', 'js/auth-guard.js', 'js/onboarding-wizard.js',
   'js/tab-bar.js', 'js/current-program.js', 'js/days.js', 'js/plan-updates.js',
   'js/plan-feedback.js', 'js/plan-history.js', 'js/exercise-swap.js', 'js/move-day.js', 'js/week-order.js', 'js/ui-messages.js',
-  'js/events-editor.js',
+  'js/events-editor.js', 'js/after-race.js', 'js/after-race-view.js', 'debrief.html', 'js/race-debrief.js',
   'update.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'icon-meals-180.png', 'icon-meals-512.png'
 ];
