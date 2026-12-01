@@ -456,6 +456,15 @@ describe("generateRaceDebrief", () => {
 });
 
 describe("setNextGoal for a solo athlete", () => {
+  it("needs the viewer's time zone", async () => {
+    await seedSolo("n0");
+    await save("n0", {});
+    await expect(call(setNextGoal, "n0", { eventKey: KEY, choice: "noEvent" })).rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(call(setNextGoal, "n0", { eventKey: KEY, choice: "event", event: { name: "Half B", date: "2027-03-01" } }))
+      .rejects.toMatchObject({ code: "invalid-argument" });
+    await expect(call(generateRaceDebrief, "n0", { eventKey: KEY })).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+
   it("adds the event to the profile without removing others and closes the card (edges 21, 22)", async () => {
     await seedSolo("n1");
     await save("n1", {});
