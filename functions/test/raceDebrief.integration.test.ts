@@ -459,8 +459,15 @@ describe("setNextGoal for a solo athlete", () => {
     const event = { name: "Half B", date: "2027-03-01" };
     await call(setNextGoal, "n1b", { eventKey: KEY, choice: "event", event });
     await call(setNextGoal, "n1b", { eventKey: KEY, choice: "event", event });
-    await call(setNextGoal, "n1b", { eventKey: KEY, choice: "event", event: RACE });
     expect((await db.doc("users/n1b").get()).get("athlete.events")).toHaveLength(2);
+  });
+
+  it("refuses the finished race itself as the next goal and leaves the card open", async () => {
+    await seedSolo("n1d");
+    await save("n1d", {});
+    await expect(call(setNextGoal, "n1d", { eventKey: KEY, choice: "event", event: RACE })).rejects.toMatchObject({ code: "invalid-argument" });
+    expect((await db.doc("users/n1d").get()).get("athlete.events")).toEqual([RACE]);
+    expect((await call(getAfterRace, "n1d", { timeZone: SG })).nextGoal.show).toBe(true);
   });
 
   it("keeps both events when two are added at once", async () => {
