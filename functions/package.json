@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "test:rules": "vitest run test/rules.test.ts",
     "test:integration": "vitest run --no-file-parallelism test/*.integration.test.ts",
-    "lint": "eslint src --ext .ts"
+    "lint": "eslint .",
+    "typecheck:test": "tsc -p tsconfig.test.json"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
@@ -29,9 +30,11 @@
     "@firebase/rules-unit-testing": "^3.0.4",
     "@types/node": "^22.10.5",
     "esbuild": "0.25.10",
+    "eslint": "^10.16.0",
     "firebase": "^12.17.0",
     "firebase-functions-test": "^0.3.3",
     "typescript": "^5.7.3",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^4.1.10"
   },
   "private": true

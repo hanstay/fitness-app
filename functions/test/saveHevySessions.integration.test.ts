@@ -12,7 +12,6 @@ const UID = "hevy-user";
 const sessions = parseHevyCsvToSessions(readFileSync(join(__dirname, "fixtures", "hevy-sample.csv"), "utf8"));
 const lifts = [{ exercise: "Squat (Barbell)", weight_kg: 90, reps: 5, date: "2026-08-10" }];
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const call = (data: unknown, uid: string | null = UID) => saveHevySessions.run({ data, auth: uid ? { uid } : undefined } as any);
 
 beforeEach(async () => {
