@@ -152,7 +152,8 @@ describe("normalizeWeek", () => {
 
   it("is null when any day names no weekday", () => {
     expect(normalizeWeek(stored(["Mon", "Day 2"]))).toBeNull();
-    expect(normalizeWeek({ ...stored(["Mon"]), weeklyStructure: [{ day: "Day 1", focus: "Lower", note: null }] })).toBeNull();
+    const unnamedDay = { ...stored(["Mon"]), weeklyStructure: [{ day: "Day 1", focus: "Lower", note: null }] };
+    expect(normalizeWeek(unnamedDay)).toBeNull();
   });
 
   it("treats a missing week as empty", () => {

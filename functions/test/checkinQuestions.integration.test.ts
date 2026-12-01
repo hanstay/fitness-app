@@ -11,7 +11,7 @@ import { formatFeedbackBlock } from "../src/lib/planFeedback";
 
 const db = getTestDb();
 
-type Callable = { run: (req: unknown) => Promise<unknown> };
+type Callable = { run(req: unknown): Promise<unknown> };
 const call = <T = Record<string, unknown>>(fn: Callable, uid: string, data: unknown) =>
   fn.run({ auth: { uid }, data }) as Promise<T>;
 

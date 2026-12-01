@@ -59,7 +59,6 @@ describe("structuralChanged", () => {
   });
 });
 
-const DAY = 86400000;
 const at = (d: string) => new Date(`${d}T12:00:00Z`);
 const ms = (d: string) => at(d).getTime();
 

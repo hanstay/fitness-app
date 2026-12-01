@@ -310,9 +310,9 @@ export async function runGenerateGroupProgram(
     sharedProgram = { ...overview, events: reconcileEvents(overview.events, group.events) };
     if (decision.mode === "advance") {
       // Moving to the next phase keeps the group's periodization — see generateProgram.ts.
-      sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram!.roadmap), decision.targetPhaseIndex!, today);
+      sharedProgram.roadmap = roadmapForAdvance(normalizeRoadmap(activeGroupProgram.roadmap), decision.targetPhaseIndex!, today);
     } else if (decision.mode === "rebuild") {
-      sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram!.roadmap);
+      sharedProgram.roadmap = normalizeRoadmap(activeGroupProgram.roadmap);
     }
 
     const batch = db.batch();
@@ -440,20 +440,20 @@ export async function runGenerateGroupProgram(
     // The leader moving a day while this ran (see feedback/moveDay.ts) would
     // leave these loads on the old days. A queued run's member is refused a
     // move while it runs; a direct run isn't, so it checks here.
-    const shared = await tx.get(groupProgramRef!);
+    const shared = await tx.get(groupProgramRef);
     if (shared.get("weekEditedAt")?.toMillis?.() !== sharedWeekEditedAtMs) {
       throw new HttpsError("aborted", "Your group's plan changed while it was being updated. Please update it again.");
     }
-    await settleNotesInTransaction(db, tx, uid, notes, settlements, groupProgramRef!.id);
+    await settleNotesInTransaction(db, tx, uid, notes, settlements, groupProgramRef.id);
     const feedbackRef = db.doc(`users/${uid}/state/groupFeedback`);
     if (answeredFeedback.length) {
-      tx.set(feedbackRef, { groupProgramId: groupProgramRef!.id, feedbackResponses: answeredFeedback, updatedAt: FieldValue.serverTimestamp() });
+      tx.set(feedbackRef, { groupProgramId: groupProgramRef.id, feedbackResponses: answeredFeedback, updatedAt: FieldValue.serverTimestamp() });
     } else {
       tx.delete(feedbackRef);
     }
     tx.set(db.collection(`users/${uid}/planHistory`).doc(), {
       ...planHistoryEntry({
-        source: "group", programId: groupProgramRef!.id, mode: decision.mode, roadmap: sharedProgram.roadmap,
+        source: "group", programId: groupProgramRef.id, mode: decision.mode, roadmap: sharedProgram.roadmap,
         phaseIndex: currentPhaseIndex, currentState: memberLayer.currentState, changeSummary, feedbackResponses: answeredFeedback,
       }),
       createdAt: FieldValue.serverTimestamp(),
@@ -461,7 +461,7 @@ export async function runGenerateGroupProgram(
     tx.set(db.doc(`groups/${groupId}/members/${uid}`), {
       ...memberLayer,
       ...(changeSummary ? { changeSummary } : {}),
-      groupProgramId: groupProgramRef!.id,
+      groupProgramId: groupProgramRef.id,
       profileSnapshot: athlete,
       inputsReadAt,
       updatedAt: FieldValue.serverTimestamp(),
@@ -472,7 +472,7 @@ export async function runGenerateGroupProgram(
   const sessions = applySessionLoads(sharedProgram.sessions, memberLayer.sessionLoads);
 
   return {
-    programId: groupProgramRef!.id,
+    programId: groupProgramRef.id,
     ...sharedProgram,
     sessions,
     currentState: memberLayer.currentState,

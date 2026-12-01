@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+// @ts-expect-error: a browser module with no types
 import { dropOn, movesOf } from "../../public/js/week-order.js";
 import { readMoves } from "../src/lib/moveDay";
 
