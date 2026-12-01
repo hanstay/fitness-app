@@ -7,6 +7,7 @@ import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { defaultFixtureResponse, FIXTURES } from "./fixtures/llmFixtures";
 import { runGenerateProgram } from "../src/generate/generateProgram";
 import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
+import { weekWithoutEasyDays } from "../src/lib/easyDays";
 
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/claude", () => ({
@@ -629,5 +630,114 @@ describe("easy days after a tune-up race", () => {
     const after = await runGenerateProgram("e3");
     expect(after.changeSummary ?? []).not.toContainEqual(expect.stringContaining("Easy days"));
     expect(await activeProgram("e3")).not.toHaveProperty("easyDays");
+  });
+
+  it.each([
+    ["reaches the seventh day from today", "2026-12-01T12:00:00Z", 108,
+      ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      "Tuesday 2026-12-01, Wednesday 2026-12-02, Thursday 2026-12-03, Friday 2026-12-04, Saturday 2026-12-05, Sunday 2026-12-06, Monday 2026-12-07.",
+      "until Mon 7 Dec."],
+    ["wraps from Thursday to next Tuesday", "2026-12-03T12:00:00Z", 120,
+      ["Monday", "Tuesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      "Thursday 2026-12-03, Friday 2026-12-04, Saturday 2026-12-05, Sunday 2026-12-06, Monday 2026-12-07, Tuesday 2026-12-08.",
+      "until Tue 8 Dec."],
+  ])("maps a window that %s onto this week's days", async (_, now, load, weekdays, promptDates, until) => {
+    vi.setSystemTime(new Date(now));
+    await seedTuneUp("e4", tuneUpEvents, [build]);
+    await db.doc("users/e4/activities/a1").update({ training_load: load });
+
+    const result = await runGenerateProgram("e4");
+
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText).toContain(`Easy days after Half Marathon: ${promptDates}`);
+    const p = await activeProgram("e4");
+    expect(p.easyDays.weekdays).toEqual(weekdays);
+    expect(p.sessions.filter((s: { day: string }) => weekdays.includes(s.day)).map((s: { label: string }) => s.label))
+      .not.toContain("Lower");
+    expect(result.changeSummary?.[0]).toBe(`Easy days after Half Marathon, ${until}`);
+  });
+
+  it.each([
+    ["listed in date order", [{ name: "Spring 10k", date: "2026-11-14" }, ...tuneUpEvents]],
+    ["listed latest first", [{ name: "Half Marathon", date: "2026-11-28" }, { name: "Spring 10k", date: "2026-11-14" }, tuneUpEvents[1]]],
+  ])("gives the window to the latest of two tune-ups within 21 days, %s", async (_, events) => {
+    await seedTuneUp("e5", events, [build]);
+    await db.doc("users/e5/activities/a1").set({ date: "2026-11-14", type: "Run", training_load: 204, duration_s: 3000 });
+    await db.doc("users/e5/activities/a2").set({ date: "2026-11-28", type: "Run", training_load: 82, duration_s: 5400 });
+
+    const result = await runGenerateProgram("e5");
+
+    const p = await activeProgram("e5");
+    expect(p.easyDays).toMatchObject({
+      eventName: "Half Marathon", eventDate: "2026-11-28", window: { start: "2026-11-29", end: "2026-12-05" },
+      weekdays: ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    });
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText).not.toContain("Easy days after Spring 10k");
+    expect(result.changeSummary?.[0]).toBe("Easy days after Half Marathon, until Sat 5 Dec.");
+  });
+
+  it.each([
+    ["12 days after the race leaves no room for easy days", "2026-12-10", null, null],
+    ["18 days after the race cuts the easy days to 3", "2026-12-16", ["Tuesday"], "Easy days after Half Marathon, until Tue 1 Dec."],
+  ])("a next event %s", async (_, nextDate, weekdays, summary) => {
+    await seedTuneUp("e6", [tuneUpEvents[0], { name: "Parkrun Champs", date: nextDate }, tuneUpEvents[1]], [build]);
+
+    const result = await runGenerateProgram("e6");
+
+    const p = await activeProgram("e6");
+    expect(p.easyDays?.weekdays ?? null).toEqual(weekdays);
+    const easyLines = (result.changeSummary ?? []).filter((l) => l.startsWith("Easy days"));
+    expect(easyLines).toEqual(summary ? [summary] : []);
+    expect(mockExtractStructuredJson.mock.calls[0][0].userText.includes("Easy days after Half Marathon:")).toBe(!!summary);
+    expect(p.sessions.find((s: { day: string }) => s.day === "Monday")).toMatchObject({ label: "Upper" });
+    if (!summary) expect(p.sessions.find((s: { day: string }) => s.day === "Tuesday")).toMatchObject({ label: "Lower", exercises: [legPress] });
+  });
+
+  it.each([
+    ["a full redesign", async (uid: string) => {
+      await db.doc(`users/${uid}`).update({ "athlete.goal": "Run a faster marathon" });
+      return runGenerateProgram(uid);
+    }],
+    ["a move to the next phase", (uid: string) => runGenerateProgram(uid, { force: true })],
+    ["a rebuilt week", async (uid: string) => {
+      const ref = (await db.collection(`users/${uid}/programs`).where("status", "==", "active").get()).docs[0].ref;
+      const sessions = (await ref.get()).get("sessions") as Array<{ day: string }>;
+      await ref.update({ sessions: sessions.map((s, i) => (i === 0 ? { ...s, day: "Day 1" } : s)) });
+      return runGenerateProgram(uid);
+    }],
+  ])("%s while the window is open lays easy days over the fresh week, not the stored originals", async (_, regenerate) => {
+    const peak = { ...build, phase: "Marathon Peak", startDate: "2026-12-21", endDate: "2027-01-10" };
+    await seedTuneUp("e7", tuneUpEvents, [{ ...build, endDate: "2026-12-20" }, peak]);
+    const schedule = FIXTURES.record_program_schedule as { weeklyStructure: unknown[]; sessions: Array<{ day: string }> };
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) => {
+      const response = await defaultFixtureResponse(params) as object;
+      if (params.toolName === "record_program_update") return { ...response, running: { pacesNote: "Old paces.", sessions: [] } };
+      if (params.toolName === "record_program_schedule") return { ...response, running: { pacesNote: "Fresh paces.", sessions: [] } };
+      return response;
+    });
+    await runGenerateProgram("e7");
+    expect((await activeProgram("e7")).easyDays.replaced.sessions).toEqual([
+      expect.objectContaining({ day: "Tuesday", label: "Lower", exercises: [legPress] }),
+    ]);
+
+    vi.setSystemTime(new Date("2026-12-03T12:00:00Z"));
+    mockExtractStructuredJson.mockClear();
+    await regenerate("e7");
+
+    expect(toolNamesCalled()).toContain("record_program_schedule");
+    const p = await activeProgram("e7");
+    expect(p.easyDays.weekdays).toEqual(["Thursday", "Friday", "Saturday"]);
+    expect(p.sessions.map((s: { day: string; label: string }) => [s.day, s.label])).toEqual([
+      ["Monday", "Upper"],
+      ["Tuesday", "Lower"],
+      ["Thursday", "Easy aerobic + mobility"],
+      ["Friday", "Mobility + light technique"],
+    ]);
+    expect(p.sessions[1]).toEqual(schedule.sessions[1]);
+    expect(p.easyDays.replaced.sessions).toEqual(schedule.sessions.filter((s) => s.day === "Thursday" || s.day === "Friday"));
+    const coachWeek = weekWithoutEasyDays(p, p.easyDays);
+    expect(coachWeek.sessions).toEqual(schedule.sessions);
+    expect(coachWeek.weeklyStructure).toEqual(schedule.weeklyStructure);
+    expect(p.running.pacesNote).toBe(
+      "Easy days after Half Marathon, until Sat 5 Dec. Zone 1–2, conversational effort. Keep it easy.\nFresh paces.");
   });
 });

@@ -11,6 +11,7 @@ import { FIXTURES, defaultFixtureResponse } from "./fixtures/llmFixtures";
 import { runGenerateProgram } from "../src/generate/generateProgram";
 import { REBUILD_CHANGE_NOTE } from "../src/lib/programDecisions";
 import { claimGroupGeneration, releaseGroupGeneration } from "../src/generate/groupGenerationClaim";
+import { weekWithoutEasyDays } from "../src/lib/easyDays";
 
 // vi.mock calls are hoisted above imports by Vitest, so this takes effect
 // before generateProgram.ts (and its groupProgram.ts import) load claude.ts.
@@ -619,6 +620,72 @@ describe("easy days after a group's tune-up race", () => {
       expect(restored.sessions).toEqual(before.sessions);
       expect(restored.weeklyStructure).toEqual(before.weeklyStructure);
       expect(restored.running).toEqual(before.running);
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
+    }
+  });
+
+  it.each([
+    ["a full redesign", async () => {
+      await db.doc("groups/gr").update({ goal: "Race a faster marathon together" });
+      return runGenerateProgram("b");
+    }],
+    ["a move to the next phase", () => runGenerateProgram("b", { force: true })],
+    ["a rebuilt week", async () => {
+      const ref = (await db.collection("groups/gr/programs").where("status", "==", "active").get()).docs[0].ref;
+      const sessions = (await ref.get()).get("sessions") as Array<{ day: string }>;
+      await ref.update({ sessions: sessions.map((s, i) => (i === 0 ? { ...s, day: "Day 1" } : s)) });
+      return runGenerateProgram("b");
+    }],
+  ])("%s while the window is open lays easy days over the fresh shared week, not the stored originals", async (_, regenerate) => {
+    const fixture = FIXTURES.record_group_program as {
+      roadmap: Array<Record<string, unknown>>;
+      sessions: Array<{ day: string; label: string; exercises: Array<{ name: string }> }>;
+      running: { pacesNote: string };
+    };
+    const roadmap = [
+      { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-10-20" },
+      { ...fixture.roadmap[0], phase: "Marathon Peak", startDate: "2026-10-21", endDate: "2026-11-29" },
+    ];
+    const fresh = {
+      ...fixture,
+      roadmap,
+      sessions: fixture.sessions.map((s) => (s.day === "Tuesday" ? { ...s, label: "Fresh conditioning", exercises: [{ ...s.exercises[0], name: "Ski Erg" }] } : s)),
+      running: { ...fixture.running, pacesNote: "Fresh paces." },
+    };
+    let groupResponse: object = { ...fixture, roadmap };
+    await seedGroup("gr", ["a", "b"], { events: [{ name: "Half", date: "2026-09-12" }, { name: "Marathon", date: "2026-11-29" }] });
+    await seedMember("a", "a", "gr");
+    await seedMember("b", "b", "gr");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? groupResponse : defaultFixtureResponse(params));
+    const activeShared = async () => (await db.collection("groups/gr/programs").where("status", "==", "active").get()).docs[0].data();
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("b");
+      expect((await activeShared()).easyDays.weekdays).toEqual(["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
+
+      vi.setSystemTime(new Date("2026-09-17T00:00:00Z"));
+      groupResponse = fresh;
+      mockExtractStructuredJson.mockClear();
+      await regenerate();
+
+      expect(mockExtractStructuredJson.mock.calls.map(([p]) => p.toolName)).toEqual(["record_group_program", "record_member_layer"]);
+      const shared = await activeShared();
+      expect(shared.easyDays.weekdays).toEqual(["Thursday", "Friday", "Saturday"]);
+      expect(shared.sessions.find((s: { day: string }) => s.day === "Tuesday")).toEqual(fresh.sessions[1]);
+      expect(shared.easyDays.replaced.sessions).toEqual(fresh.sessions.filter((s) => ["Thursday", "Friday", "Saturday"].includes(s.day)));
+      expect(weekWithoutEasyDays(shared, shared.easyDays).sessions).toEqual(fresh.sessions);
+      expect(shared.running.pacesNote).toBe(
+        "Easy days after Half, until Sat 19 Sep. Zone 1–2, conversational effort. Keep it easy.\nFresh paces.");
+      const skeletonLine = mockExtractStructuredJson.mock.calls[1][0].userText.split("match days/exercise names exactly):\n")[1].split("\n")[0];
+      expect(JSON.parse(skeletonLine).map((s: { day: string; exercises: Array<{ name: string }> }) => [s.day, s.exercises.map((e) => e.name)]))
+        .toEqual(fresh.sessions.map((s) => [s.day, s.exercises.map((e) => e.name)]));
     } finally {
       vi.setSystemTime(PINNED_NOW);
     }
