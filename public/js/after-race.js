@@ -40,7 +40,7 @@ function setGoalHtml(card, pastDebriefs) {
     <form class="next-goal-form" novalidate>
       <div class="field">
         <label for="nextGoalName">Next event</label>
-        <input class="input" id="nextGoalName" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Hyrox Singapore">
+        <input class="input" id="nextGoalName" type="text" maxlength="120" autocomplete="off" placeholder="e.g. City 10K">
       </div>
       <div class="field">
         <label for="nextGoalDate">Date</label>

@@ -3,7 +3,7 @@ import { buildRaceDebriefPrompt, RACE_DEBRIEF_TOOL, type RaceDebriefPromptInput 
 import { raceDebriefOutputSchema, raceDebriefOutputJsonSchema, raceDebriefAnswersSchema } from "../src/lib/schemas";
 
 const input = (over: Partial<RaceDebriefPromptInput> = {}): RaceDebriefPromptInput => ({
-  event: { name: "Singapore Half", date: "2026-11-29", endDate: null },
+  event: { name: "City Half", date: "2026-11-29", endDate: null },
   answers: { outcome: "tougher", finishTimeMinutes: 118, heldBack: "Legs felt heavy from km 12", body: "sore", next: "keepFit" },
   eventDayData: "2026-11-29 Run 21.1 km in 1h58 avg HR 168",
   leadUp: "Week of 2026-11-02: 41 km, 3 runs",
@@ -43,7 +43,7 @@ describe("buildRaceDebriefPrompt", () => {
   it("puts the event, answers, event-day data, lead-up and wellness in labelled blocks", () => {
     const { userText } = build();
     for (const label of ["EVENT", "ANSWERS", "EVENT-DAY DATA", "LEAD-UP", "WELLNESS"]) expect(userText).toContain(label);
-    expect(userText).toContain("Singapore Half");
+    expect(userText).toContain("City Half");
     expect(userText).toContain("2026-11-29 Run 21.1 km");
     expect(userText).toContain("Week of 2026-11-02");
     expect(userText).toMatch(/WELLNESS[^\n]*2026-11-30/);

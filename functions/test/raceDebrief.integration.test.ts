@@ -24,7 +24,7 @@ const call = <T = Record<string, any>>(fn: unknown, uid: string, data: unknown) 
 const SG = "Asia/Singapore";
 const KIRITIMATI = "Pacific/Kiritimati";
 const PAGO = "Pacific/Pago_Pago";
-const RACE = { name: "Singapore Half", date: "2026-11-29" };
+const RACE = { name: "City Half", date: "2026-11-29" };
 const KEY = eventKey(RACE);
 const LAST_DAY = "2026-11-29";
 const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
@@ -432,14 +432,14 @@ describe("generateRaceDebrief", () => {
 
   it("puts the event-day activities and strength sessions in the prompt data", async () => {
     await seedSolo("g5s");
-    await db.doc("users/g5s/activities/a1").set({ date: RACE.date, type: "Run", name: "Singapore Half Marathon", duration_s: 7080 });
+    await db.doc("users/g5s/activities/a1").set({ date: RACE.date, type: "Run", name: "City Half Marathon", duration_s: 7080 });
     await db.doc("users/g5s/strengthSessions/h1").set({
       date: RACE.date, title: "Evening mobility", start_time: "2026-11-29 19:00:00", end_time: "2026-11-29 19:30:00", exercises: [], source: "hevy",
     });
     await save("g5s", {});
     await call(generateRaceDebrief, "g5s", { eventKey: KEY, timeZone: SG });
     const { userText } = mockExtractStructuredJson.mock.calls[0][0];
-    expect(userText).toContain("Singapore Half Marathon");
+    expect(userText).toContain("City Half Marathon");
     expect(userText).toContain("Evening mobility");
   });
 

@@ -5,7 +5,7 @@ import {
   // @ts-expect-error: a browser module with no types
 } from "../../public/js/after-race-view.js";
 
-const RACE = { key: "2026-11-29_abcdef1234", name: "Hyrox Men's Doubles", date: "2026-11-29", endDate: null };
+const RACE = { key: "2026-11-29_abcdef1234", name: "City Doubles Race", date: "2026-11-29", endDate: null };
 
 const view = (over: Record<string, unknown> = {}) => ({
   today: "2026-11-30",
@@ -36,7 +36,7 @@ describe("dates", () => {
 
 describe("finish time", () => {
   it.each([
-    [96, "1:36"],
+    [105, "1:45"],
     [48, "0:48"],
     [605, "10:05"],
     [null, null],
@@ -45,10 +45,10 @@ describe("finish time", () => {
   });
 
   it.each([
-    ["1:36", 96],
-    [" 1:36 ", 96],
-    ["1:36:20", 96],
-    ["1:36:40", 97],
+    ["1:45", 105],
+    [" 1:45 ", 105],
+    ["1:45:20", 105],
+    ["1:45:40", 106],
     ["0:48", 48],
     ["95", 95],
     ["", null],
@@ -62,7 +62,7 @@ describe("finish time", () => {
   });
 
   it("reads back what it formats", () => {
-    for (const minutes of [1, 48, 96, 605, 7 * 24 * 60]) expect(parseFinishTime(formatFinishTime(minutes))).toBe(minutes);
+    for (const minutes of [1, 48, 105, 605, 7 * 24 * 60]) expect(parseFinishTime(formatFinishTime(minutes))).toBe(minutes);
   });
 });
 
@@ -114,7 +114,7 @@ describe("debriefAnswers", () => {
   it("says how to write a finish time it can't read", () => {
     const out = debriefAnswers({ ...form, finishTime: "about 2 hours" });
     expect(out.ready).toBe(false);
-    expect(out.error).toMatch(/1:36/);
+    expect(out.error).toMatch(/1:45/);
   });
 });
 
@@ -131,7 +131,7 @@ describe("afterRaceCards: the banner", () => {
     const { banner } = afterRaceCards(view({ banner: { kind: "done", sources: ["Activities", "Workouts"] } }));
     expect(banner).toEqual({
       kind: "done",
-      title: "Hyrox Men's Doubles done",
+      title: "City Doubles Race done",
       meta: "Sun 29 Nov · activities and workouts logged",
       actions: [{ label: "Do your race debrief", href: "debrief.html", primary: true }],
     });
@@ -148,7 +148,7 @@ describe("afterRaceCards: the banner", () => {
     const { banner } = afterRaceCards(view({ banner: { kind: "howDidItGo", sources: [] } }));
     expect(banner).toEqual({
       kind: "howDidItGo",
-      title: "How did Hyrox Men's Doubles go?",
+      title: "How did City Doubles Race go?",
       meta: "Sun 29 Nov",
       actions: [
         { label: "Do your debrief", href: "debrief.html", primary: true },
@@ -169,7 +169,7 @@ describe("afterRaceCards: the next goal", () => {
     expect(nextGoal).toEqual({
       kind: "set",
       title: "Set your next goal",
-      text: "Hyrox Men's Doubles is done. You're on a recovery week until 6 Dec. Choose what the next block trains for.",
+      text: "City Doubles Race is done. You're on a recovery week until 6 Dec. Choose what the next block trains for.",
       picks: null,
       eventKey: RACE.key,
       minDate: "2026-12-01",
@@ -184,7 +184,7 @@ describe("afterRaceCards: the next goal", () => {
     expect(nextGoal).toMatchObject({
       kind: "set",
       title: "Set the group's next goal",
-      text: "Hyrox Men's Doubles is done. Your group is on a recovery week until 6 Dec. Choose what the next block trains for.",
+      text: "City Doubles Race is done. Your group is on a recovery week until 6 Dec. Choose what the next block trains for.",
       picks: "Group picks: Another event (2), Keep fit (0), Take a break (1)",
     });
   });
@@ -199,7 +199,7 @@ describe("afterRaceCards: the next goal", () => {
 
   it("names no date before the recovery week is built", () => {
     const { nextGoal } = afterRaceCards(view({ recoveryEnd: null, nextGoal: { show: true, waiting: false } }));
-    expect(nextGoal.text).toBe("Hyrox Men's Doubles is done. Choose what the next block trains for.");
+    expect(nextGoal.text).toBe("City Doubles Race is done. Choose what the next block trains for.");
   });
 
   it("still asks after the debrief was skipped", () => {
@@ -210,12 +210,12 @@ describe("afterRaceCards: the next goal", () => {
 
   it("tells a member who they're waiting on, with their own pick", () => {
     const { nextGoal } = afterRaceCards(view({
-      role: "member", leaderName: "Hans", nextGoal: { show: false, waiting: true, myPick: "anotherEvent" },
+      role: "member", leaderName: "Alex", nextGoal: { show: false, waiting: true, myPick: "anotherEvent" },
     }));
     expect(nextGoal).toEqual({
       kind: "waiting",
-      title: "Waiting on Hans for the next goal",
-      text: "You told us \"Another event\". Until Hans picks one, keep to your recovery week.",
+      title: "Waiting on Alex for the next goal",
+      text: "You told us \"Another event\". Until Alex picks one, keep to your recovery week.",
     });
   });
 
@@ -232,7 +232,7 @@ describe("afterRaceCards: the next goal", () => {
 
   it("shows nothing once a goal is set", () => {
     expect(afterRaceCards(view({ nextGoal: { show: false, waiting: false } })).nextGoal).toBeNull();
-    expect(afterRaceCards(view({ role: "member", leaderName: "Hans", nextGoal: { show: false, waiting: false } })).nextGoal).toBeNull();
+    expect(afterRaceCards(view({ role: "member", leaderName: "Alex", nextGoal: { show: false, waiting: false } })).nextGoal).toBeNull();
   });
 });
 
@@ -307,13 +307,13 @@ describe("failureMessage", () => {
 });
 
 describe("debriefSections", () => {
-  const sections = { result: "1:36, about right.", wentWell: "Sleds.", limitedYou: "Wall balls.", leadUp: "Rested." };
+  const sections = { result: "1:45, about right.", wentWell: "Pacing.", limitedYou: "Hills.", leadUp: "Rested." };
 
   it("lists the five sections in order", () => {
     expect(debriefSections({ sections, nextLine: "Recovery week until 6 Dec." })).toEqual([
-      { title: "Result", text: "1:36, about right." },
-      { title: "What went well", text: "Sleds." },
-      { title: "What limited you", text: "Wall balls." },
+      { title: "Result", text: "1:45, about right." },
+      { title: "What went well", text: "Pacing." },
+      { title: "What limited you", text: "Hills." },
       { title: "Lead-up", text: "Rested." },
       { title: "Next", text: "Recovery week until 6 Dec." },
     ]);
@@ -326,7 +326,7 @@ describe("debriefSections", () => {
 });
 
 describe("debriefPageState", () => {
-  const answers = { outcome: "asHoped", finishTimeMinutes: 96, heldBack: null, body: "sore", next: "keepFit" };
+  const answers = { outcome: "asHoped", finishTimeMinutes: 105, heldBack: null, body: "sore", next: "keepFit" };
 
   it("shows the form before any answers, and after a skip", () => {
     expect(debriefPageState(view(), null)).toEqual({ mode: "form", event: RACE, answers: null });
@@ -365,27 +365,27 @@ describe("debriefPageState", () => {
 
 describe("past events", () => {
   const debriefs = [
-    { eventKey: "k1", name: "Hyrox Men's Doubles", date: "2026-11-29", status: "answered", finishTimeMinutes: 96 },
+    { eventKey: "k1", name: "City Doubles Race", date: "2026-11-29", status: "answered", finishTimeMinutes: 105 },
     { eventKey: "k2", name: "City 10K", date: "2026-06-01", status: "answered", finishTimeMinutes: null },
     { eventKey: "k3", name: "Trail 50", date: "2026-05-01", status: "skipped", finishTimeMinutes: null },
     { eventKey: "k4", name: "Club Relay", date: "2026-04-01", status: "didNotRace", finishTimeMinutes: null },
   ];
 
   it("finds an event's answered debrief by name and date, ignoring case and spaces", () => {
-    expect(pastResultFor({ name: " hyrox men's doubles ", date: "2026-11-29" }, debriefs))
-      .toEqual({ finish: "1:36", href: "debrief.html?event=k1" });
+    expect(pastResultFor({ name: " city doubles race ", date: "2026-11-29" }, debriefs))
+      .toEqual({ finish: "1:45", href: "debrief.html?event=k1" });
     expect(pastResultFor({ name: "City 10K", date: "2026-06-01" }, debriefs)).toEqual({ finish: null, href: "debrief.html?event=k2" });
   });
 
   it("finds nothing for another date, a skipped debrief or a race not run", () => {
-    expect(pastResultFor({ name: "Hyrox Men's Doubles", date: "2025-11-29" }, debriefs)).toBeNull();
+    expect(pastResultFor({ name: "City Doubles Race", date: "2025-11-29" }, debriefs)).toBeNull();
     expect(pastResultFor({ name: "Trail 50", date: "2026-05-01" }, debriefs)).toBeNull();
     expect(pastResultFor({ name: "Club Relay", date: "2026-04-01" }, debriefs)).toBeNull();
     expect(pastResultFor({ name: "Anything", date: "2026-04-01" }, undefined)).toBeNull();
   });
 
   it("writes a past event as name, date and finish time", () => {
-    expect(pastEventLine(debriefs[0])).toBe("Hyrox Men's Doubles · 29 Nov · 1:36");
+    expect(pastEventLine(debriefs[0])).toBe("City Doubles Race · 29 Nov · 1:45");
     expect(pastEventLine(debriefs[1])).toBe("City 10K · 1 Jun");
   });
 });
