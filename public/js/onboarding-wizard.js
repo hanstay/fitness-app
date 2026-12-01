@@ -174,7 +174,7 @@ document.getElementById("step2ContinueBtn").addEventListener("click", async () =
       // minute) LLM call runs in the background so onboarding isn't blocked
       // on it; the dashboard shows "generating" until it lands.
       try {
-        await httpsCallable(functions, "queueProgramGeneration")();
+        await httpsCallable(functions, "queueProgramGeneration")({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       } catch (err) {
         showError(`Couldn't start building your training program: ${err.message || err}`);
         return;

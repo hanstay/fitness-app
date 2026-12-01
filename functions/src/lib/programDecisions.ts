@@ -3,58 +3,17 @@
 // dependency — see docs/plans/incremental-program-regeneration.md for the
 // design this implements.
 
-export interface AthleteProfileSnapshot {
-  goal?: string | null;
-  events?: Array<{ name: string; date?: string | null }> | null;
-  training_days_per_week?: number | null;
-  session_length_minutes?: number | null;
-  preferred_split?: string | null;
-  equipment?: string[] | null;
-  fixed_sessions?: Array<{ day: string; activity: string }> | null;
-}
+import { localDate } from "./timeZone";
+import { addDays, daysBetween } from "./checkinFormat";
+import { DatedEvent, lastDayOf, pastEvents, upcomingEvents } from "./eventReconciliation";
+import { AthleteProfileSnapshot, sameEvents, sameFixedSessions, structuralChanged } from "./structuralChange";
 
-function sameStringSet(a?: string[] | null, b?: string[] | null): boolean {
-  const sa = [...(a ?? [])].sort();
-  const sb = [...(b ?? [])].sort();
-  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
-}
-
-function sameEvents(
-  a?: Array<{ name: string; date?: string | null }> | null,
-  b?: Array<{ name: string; date?: string | null }> | null
-): boolean {
-  const ea = (a ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
-  const eb = (b ?? []).map((e) => `${e.name}|${e.date ?? ""}`).sort();
-  return ea.length === eb.length && ea.every((v, i) => v === eb[i]);
-}
-
-function sameFixedSessions(
-  a?: Array<{ day: string; activity: string }> | null,
-  b?: Array<{ day: string; activity: string }> | null
-): boolean {
-  const fa = (a ?? []).map((s) => `${s.day}|${s.activity}`).sort();
-  const fb = (b ?? []).map((s) => `${s.day}|${s.activity}`).sort();
-  return fa.length === fb.length && fa.every((v, i) => v === fb[i]);
-}
-
-/** True if any structural input (goal, events, schedule shape, equipment) changed since the snapshot was taken. */
-export function structuralChanged(
-  athlete: AthleteProfileSnapshot,
-  snapshot: AthleteProfileSnapshot | null | undefined
-): boolean {
-  if (!snapshot) return true;
-  if ((athlete.goal ?? null) !== (snapshot.goal ?? null)) return true;
-  if ((athlete.training_days_per_week ?? null) !== (snapshot.training_days_per_week ?? null)) return true;
-  if ((athlete.session_length_minutes ?? null) !== (snapshot.session_length_minutes ?? null)) return true;
-  if ((athlete.preferred_split ?? null) !== (snapshot.preferred_split ?? null)) return true;
-  if (!sameStringSet(athlete.equipment, snapshot.equipment)) return true;
-  if (!sameEvents(athlete.events, snapshot.events)) return true;
-  if (!sameFixedSessions(athlete.fixed_sessions, snapshot.fixed_sessions)) return true;
-  return false;
-}
+export { structuralChanged };
+export type { AthleteProfileSnapshot };
 
 const SIX_WEEKS_MS = 6 * 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
+const TARGET_AFTER_ROADMAP_DAYS = 14;
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -143,10 +102,12 @@ export function inferBlockStart(
  * - "advance": move to the next phase of the EXISTING roadmap — the roadmap
  *   (the athlete's periodization) is kept as-is; only the week and the
  *   phase's coaching guidance are rewritten for the new phase.
+ * - "recover": a target event has passed with no roadmap phase after it —
+ *   a code-built recovery phase is added after the event (see recovery.ts).
  * - "full": design a new plan — no plan yet, the goal/events/schedule
  *   changed, or every phase of the roadmap is done.
  */
-export type RegenMode = "full" | "advance" | "rebuild" | "incremental";
+export type RegenMode = "full" | "advance" | "rebuild" | "incremental" | "recover";
 
 /** Leads a "rebuild"'s changelog, so the athlete sees why their week changed. */
 export const REBUILD_CHANGE_NOTE = "Your week has been laid out on weekdays so it lines up with your calendar.";
@@ -168,14 +129,19 @@ export function decideRegen(params: {
   force: boolean;
   /** Every day of the active program's week names a weekday (normalizeWeek in programMerge.ts). */
   weekReadable: boolean;
+  recovery?: { lastEventDay: string; days: number } | null;
   now?: Date;
+  timeZone?: string;
 }): RegenDecision {
-  const { hasActiveProgram, structuralChange, state, force, weekReadable, now = new Date() } = params;
+  const { hasActiveProgram, structuralChange, state, force, weekReadable, recovery, now = new Date(), timeZone } = params;
   if (!hasActiveProgram) return { mode: "full", reason: "no plan yet", fromPhaseIndex: null, targetPhaseIndex: null };
 
-  const today = isoDate(now.getTime());
+  const today = localDate(now, timeZone);
   const roadmap = state.roadmap ?? [];
   const from = blockPhaseIndex(state, today);
+  if (recovery && !force && addDays(recovery.lastEventDay, recovery.days) >= today) {
+    return { mode: "recover", reason: "a target event has passed", fromPhaseIndex: from, targetPhaseIndex: roadmap.length };
+  }
   if (structuralChange) {
     return { mode: "full", reason: "goal, events or schedule changed", fromPhaseIndex: from, targetPhaseIndex: from };
   }
@@ -247,31 +213,76 @@ export function roadmapForAdvance<T extends RoadmapPhaseForDecision>(
   return next;
 }
 
+export function passedEventToRecoverFrom<T extends DatedEvent>(
+  roadmap: RoadmapPhaseForDecision[] | null | undefined,
+  events: T[] | null | undefined,
+  today: string
+): T | null {
+  const phases = roadmap ?? [];
+  if (!isDated(phases)) return null;
+  const { startDate: lastStart, endDate: lastEnd } = phases[phases.length - 1] as { startDate: string; endDate: string };
+  const passed = pastEvents(events, today)
+    .filter((e) => (lastDayOf(e) as string) >= lastStart)
+    .reduce<T | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
+  if (!passed) return null;
+  const passedGap = daysBetween(lastDayOf(passed) as string, lastEnd);
+  const targetStillAhead = upcomingEvents(events, today).some((e) => {
+    const day = e.date ?? lastDayOf(e);
+    if (!day) return false;
+    const gap = daysBetween(lastEnd, day);
+    return gap <= TARGET_AFTER_ROADMAP_DAYS && gap < passedGap;
+  });
+  return targetStillAhead ? null : passed;
+}
+
+export function roadmapWithPhaseAfterEvent<T extends RoadmapPhaseForDecision>(
+  roadmap: T[],
+  lastEventDay: string,
+  phase: T
+): T[] {
+  const kept = roadmap.map((p) => ({ ...p }));
+  const last = kept[kept.length - 1];
+  if (last?.startDate && last.endDate && last.endDate > lastEventDay) {
+    last.endDate = lastEventDay;
+    last.dates = dateLabel(last.startDate, lastEventDay);
+  }
+  return [...kept, phase];
+}
+
+export function phaseDates(startDate: string, endDate: string): { startDate: string; endDate: string; dates: string } {
+  return { startDate, endDate, dates: dateLabel(startDate, endDate) };
+}
+
 export interface ActiveProgramForDecision {
   profileSnapshot?: AthleteProfileSnapshot | null;
 }
 
 /** Personal path: anything structural changed since the active program was generated? */
-export function personalStructuralChange(athlete: AthleteProfileSnapshot, activeProgram: ActiveProgramForDecision): boolean {
-  return structuralChanged(athlete, activeProgram.profileSnapshot);
+export function personalStructuralChange(
+  athlete: AthleteProfileSnapshot,
+  activeProgram: ActiveProgramForDecision,
+  today?: string
+): boolean {
+  return structuralChanged(athlete, activeProgram.profileSnapshot, today);
 }
 
 export interface GroupDetailsSnapshot {
   goal?: string | null;
   daysPerWeek?: number | null;
-  events?: Array<{ name: string; date?: string | null }> | null;
+  events?: AthleteProfileSnapshot["events"];
   fixedSessions?: Array<{ day: string; activity: string }> | null;
 }
 
 /** True if the group leader changed goal/daysPerWeek/events/fixedSessions since the snapshot was taken. */
 export function groupDetailsChanged(
   group: GroupDetailsSnapshot,
-  snapshot: GroupDetailsSnapshot | null | undefined
+  snapshot: GroupDetailsSnapshot | null | undefined,
+  today?: string
 ): boolean {
   if (!snapshot) return true;
   if ((group.goal ?? null) !== (snapshot.goal ?? null)) return true;
   if ((group.daysPerWeek ?? null) !== (snapshot.daysPerWeek ?? null)) return true;
-  if (!sameEvents(group.events, snapshot.events)) return true;
+  if (!sameEvents(group.events, snapshot.events, today)) return true;
   if (!sameFixedSessions(group.fixedSessions, snapshot.fixedSessions)) return true;
   return false;
 }
@@ -292,13 +303,14 @@ export function groupStructuralChange(params: {
   memberAthletes: Record<string, AthleteProfileSnapshot>;
   group: GroupDetailsSnapshot;
   activeProgram: ActiveGroupProgramForDecision;
+  today?: string;
 }): boolean {
-  const { memberAthletes, group, activeProgram } = params;
-  if (groupDetailsChanged(group, activeProgram.groupSnapshot)) return true;
+  const { memberAthletes, group, activeProgram, today } = params;
+  if (groupDetailsChanged(group, activeProgram.groupSnapshot, today)) return true;
   const snapshots = activeProgram.profileSnapshots ?? {};
   for (const [uid, athlete] of Object.entries(memberAthletes)) {
     if (!(uid in snapshots)) return true; // new member, never snapshotted
-    if (structuralChanged(athlete, snapshots[uid])) return true;
+    if (structuralChanged(athlete, snapshots[uid], today)) return true;
   }
   return false;
 }
@@ -323,6 +335,7 @@ export function buildContinuationText(params: {
   roadmap: RoadmapPhaseForContinuation[] | null | undefined;
   targetIndex: number;
   reason: string;
+  hasUpcomingEvent?: boolean;
 }): string {
   const roadmap = params.roadmap ?? [];
   if (roadmap.length === 0) return "";
@@ -353,10 +366,13 @@ export function buildContinuationText(params: {
     ].join("\n");
   }
 
-  const targetLine = targetIndex >= roadmap.length
-    ? "Every phase of the previous roadmap is complete — plan the next logical block that follows it " +
-      "(e.g. the next build toward a remaining/new event, or a post-event transition), NOT a restart at Base."
-    : `The athlete is currently in "${roadmap[targetIndex].phase}" — continue from there.`;
+  const targetLine = targetIndex < roadmap.length
+    ? `The athlete is currently in "${roadmap[targetIndex].phase}" — continue from there.`
+    : params.hasUpcomingEvent === false
+      ? "Every phase of the previous roadmap is complete and no target event is coming up — plan a single " +
+        "4-week general-fitness block starting today (one dated phase), NOT a build toward a past event."
+      : "Every phase of the previous roadmap is complete — plan the next logical block that follows it " +
+        "(e.g. the next build toward a remaining/new event, or a post-event transition), NOT a restart at Base.";
   return [
     `Previous plan (REDESIGN it because ${params.reason}, but CONTINUE from where the athlete is — do not`,
     `restart the periodization from the first phase or repeat COMPLETED phases):`,

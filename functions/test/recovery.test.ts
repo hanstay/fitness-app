@@ -1,0 +1,219 @@
+import { describe, it, expect } from "vitest";
+import {
+  recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
+} from "../src/lib/recovery";
+import { programSchema } from "../src/lib/schemas";
+
+describe("recoveryLengthDays", () => {
+  it("uses the event's load over CTL: load 90, CTL 13 is 7 days", () => {
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13 })).toBe(7);
+  });
+
+  it("clamps to 3-21 days", () => {
+    expect(recoveryLengthDays({ eventLoad: 400, ctl: 10 })).toBe(21);
+    expect(recoveryLengthDays({ eventLoad: 10, ctl: 50 })).toBe(3);
+  });
+
+  it("ends before the lead-up to a next event", () => {
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 60 })).toBe(7);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 20 })).toBe(5);
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent: 10 })).toBe(0);
+  });
+});
+
+describe("recoveryLengthDays duration fallback", () => {
+  it.each([
+    [29, 3],
+    [30, 7],
+    [90, 7],
+    [91, 10],
+    [180, 10],
+    [181, 14],
+  ])("%i minutes is %i days", (durationMinutes, days) => {
+    expect(recoveryLengthDays({ durationMinutes })).toBe(days);
+  });
+
+  it.each([
+    ["a multi-day event", { multiDay: true }, 21],
+    ["a multi-day event with a short duration", { multiDay: true, durationMinutes: 20 }, 21],
+    ["no load, CTL or duration", {}, 7],
+    ["load with CTL 0 and no duration", { eventLoad: 90, ctl: 0 }, 7],
+    ["load with CTL 0 and a 120-minute duration", { eventLoad: 90, ctl: 0, durationMinutes: 120 }, 10],
+    ["CTL with no load and no duration", { ctl: 12 }, 7],
+    ["CTL with no load and a 240-minute duration", { ctl: 12, eventLoad: null, durationMinutes: 240 }, 14],
+    ["load 0 with CTL and a 20-minute duration", { eventLoad: 0, ctl: 12, durationMinutes: 20 }, 3],
+  ])("%s is %i days", (_, input, days) => {
+    expect(recoveryLengthDays(input)).toBe(days);
+  });
+});
+
+describe("recoveryLengthDays clamp", () => {
+  it.each([
+    ["rounds load 24, CTL 10 to 2 and raises it to 3", 24, 10, 3],
+    ["keeps load 36, CTL 12 at 3", 36, 12, 3],
+    ["keeps load 252, CTL 12 at 21", 252, 12, 21],
+    ["rounds load 215, CTL 10 to 22 and lowers it to 21", 215, 10, 21],
+    ["rounds load 120, CTL 12 to 10", 120, 12, 10],
+  ])("%s", (_, eventLoad, ctl, days) => {
+    expect(recoveryLengthDays({ eventLoad, ctl })).toBe(days);
+  });
+
+  it.each([
+    [16, 1],
+    [15, 0],
+    [18, 3],
+  ])("caps recovery to end 15 days before a next event %i days out: %i days", (daysToNextEvent, days) => {
+    expect(recoveryLengthDays({ eventLoad: 90, ctl: 13, daysToNextEvent })).toBe(days);
+  });
+});
+
+describe("recoveryLengthInput", () => {
+  it("prefers an entered finish time over the activity's time", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Race", date: "2026-11-22", finishTimeMinutes: 100 },
+      activity: { date: "2026-11-22", duration_s: 3600, elapsed_s: 4200, training_load: null },
+    });
+    expect(input.durationMinutes).toBe(100);
+  });
+
+  it("uses elapsed time over moving time, so standing time at stations counts", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Hyrox", date: "2026-11-22" },
+      activity: { date: "2026-11-22", duration_s: 4500, elapsed_s: 6000, training_load: null },
+    });
+    expect(input.durationMinutes).toBeCloseTo(100, 2);
+    expect(recoveryLengthDays(input)).toBe(10);
+    expect(recoveryLengthDays({ durationMinutes: 4500 / 60 })).toBe(7);
+  });
+
+  it("falls back to moving time for activities stored without elapsed time", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Race", date: "2026-11-22" },
+      activity: { date: "2026-11-22", duration_s: 4500, training_load: null },
+    });
+    expect(input.durationMinutes).toBeCloseTo(75, 2);
+    expect(recoveryLengthDays(input)).toBe(7);
+  });
+
+  it("reads a multi-day event from its end date, counting to the next event from its last day", () => {
+    const input = recoveryLengthInput({
+      event: { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" },
+      activity: null,
+      nextEventDate: "2027-01-01",
+    });
+    expect(input.multiDay).toBe(true);
+    expect(input.daysToNextEvent).toBe(40);
+  });
+});
+
+describe("eventActivity", () => {
+  const race = { name: "Race", date: "2026-11-22" };
+  const activities = [
+    { date: "2026-11-22", training_load: 20, duration_s: 900 },
+    { date: "2026-11-22", training_load: 90, duration_s: 4000 },
+    { date: "2026-11-21", training_load: 200, duration_s: 9000 },
+  ];
+
+  it("picks the highest-load activity on the event's date", () => {
+    expect(eventActivity(activities, race)?.training_load).toBe(90);
+  });
+
+  it("picks the longest when loads are missing", () => {
+    const noLoads = [{ date: "2026-11-22", duration_s: 900 }, { date: "2026-11-22", duration_s: 4000 }];
+    expect(eventActivity(noLoads, race)?.duration_s).toBe(4000);
+  });
+
+  it("measures the longest by elapsed time when it is stored", () => {
+    const noLoads = [
+      { date: "2026-11-22", duration_s: 4500, elapsed_s: 4600 },
+      { date: "2026-11-22", duration_s: 4500, elapsed_s: 6000 },
+    ];
+    expect(eventActivity(noLoads, race)?.elapsed_s).toBe(6000);
+  });
+
+  it("is null with no activity that day", () => {
+    expect(eventActivity(activities, { name: "Race", date: "2026-11-23" })).toBeNull();
+  });
+});
+
+describe("eventActivity across an event's dates", () => {
+  const stageRace = { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" };
+
+  it("picks the highest load across a multi-day event's days, even over a longer activity", () => {
+    const activities = [
+      { date: "2026-11-20", training_load: 60, duration_s: 20000 },
+      { date: "2026-11-22", training_load: 140, duration_s: 9000 },
+      { date: "2026-11-21", training_load: 90, duration_s: 12000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it("picks the longest moving time across the event's days when no activity has a load", () => {
+    const activities = [
+      { date: "2026-11-20", training_load: null, duration_s: 7000 },
+      { date: "2026-11-21", training_load: 0, duration_s: 11000 },
+      { date: "2026-11-22", duration_s: 9000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it("prefers an activity with a load over a longer one without", () => {
+    const activities = [
+      { date: "2026-11-21", training_load: null, duration_s: 20000 },
+      { date: "2026-11-21", training_load: 30, duration_s: 3000 },
+    ];
+    expect(eventActivity(activities, stageRace)).toEqual(activities[1]);
+  });
+
+  it.each([
+    ["the day before the event", "2026-11-19"],
+    ["the day after its last day", "2026-11-23"],
+  ])("ignores an activity on %s", (_, date) => {
+    const inRange = { date: "2026-11-21", training_load: 50, duration_s: 3600 };
+    const outside = { date, training_load: 500, duration_s: 36000 };
+    expect(eventActivity([outside, inRange], stageRace)).toEqual(inRange);
+  });
+
+  it("ignores an activity with no date and is null with nothing in range", () => {
+    expect(eventActivity([{ date: null, training_load: 500, duration_s: 36000 }, { date: "2026-11-23", training_load: 10 }], stageRace)).toBeNull();
+  });
+});
+
+describe("recoveryWeek", () => {
+  it("keeps fixed sessions on their day, marked easy, and fills the rest of the training days", () => {
+    const week = recoveryWeek({ daysPerWeek: 4, sessionLengthMinutes: 60, fixedSessions: [{ day: "Tue", activity: "Hyrox class" }] });
+    expect(week.weeklyStructure).toHaveLength(7);
+    expect(week.sessions).toHaveLength(4);
+    expect(week.sessions.find((s) => s.day === "Tuesday")?.label).toBe("Hyrox class (easy)");
+    expect(week.weeklyStructure.filter((d) => d.focus === "Rest")).toHaveLength(3);
+  });
+});
+
+describe("recoveryProgram", () => {
+  it("adds Recover & Reset the day after the event, trims a last phase that ran past it, and is a valid program", () => {
+    const program = recoveryProgram({
+      event: { name: "Hyrox", date: "2026-11-22" },
+      days: 7,
+      previousRoadmap: [
+        { phase: "Build", dates: "", startDate: "2026-10-01", endDate: "2026-11-10", focus: "f", lifting: "l", running: null, nutrition: null },
+        { phase: "Taper & Peak", dates: "", startDate: "2026-11-11", endDate: "2026-11-24", focus: "f", lifting: "l", running: null, nutrition: null },
+      ],
+      events: [],
+      schedule: { daysPerWeek: 3, sessionLengthMinutes: 45 },
+    });
+    expect(programSchema.safeParse(program).success).toBe(true);
+    expect(program.roadmap[1].endDate).toBe("2026-11-22");
+    expect(program.roadmap[2]).toMatchObject({ phase: RECOVERY_PHASE_NAME, startDate: "2026-11-23", endDate: "2026-11-29" });
+  });
+
+  it("starts recovery the day after a multi-day event's last day", () => {
+    const program = recoveryProgram({
+      event: { name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" },
+      days: 21,
+      previousRoadmap: [{ phase: "Build", dates: "", startDate: "2026-10-01", endDate: "2026-11-22", focus: "f", lifting: "l", running: null, nutrition: null }],
+      events: [],
+      schedule: { daysPerWeek: 3 },
+    });
+    expect(program.roadmap[1]).toMatchObject({ startDate: "2026-11-23", endDate: "2026-12-13" });
+  });
+});

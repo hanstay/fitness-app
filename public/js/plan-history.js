@@ -23,7 +23,7 @@ export function feedbackResponsesHtml(responses) {
     </div>`).join("")}`;
 }
 
-const MODE_LABEL = { incremental: "Weekly update", advance: "New phase", full: "New plan", rebuild: "Week rebuilt" };
+const MODE_LABEL = { incremental: "Weekly update", advance: "New phase", full: "New plan", rebuild: "Week rebuilt", recover: "Recovery started" };
 const PAGE = 10;
 
 function fromHistory(d) {
