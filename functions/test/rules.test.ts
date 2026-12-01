@@ -298,6 +298,40 @@ describe("groups/{groupId} — read gated on membership, writes Functions-only",
   });
 });
 
+describe("race debriefs — Functions-only", () => {
+  const GROUP_ID = "group1";
+  const KEY = "2026-11-29_abcdef0123";
+
+  beforeEach(async () => {
+    await seedAsAdmin(`users/${OWNER_UID}/raceDebriefs/${KEY}`, { status: "answered" });
+    await seedAsAdmin(`groups/${GROUP_ID}`, { memberUids: [OWNER_UID], memberEmails: {} });
+    await seedAsAdmin(`groups/${GROUP_ID}/afterRace/${KEY}`, { eventName: "Half" });
+  });
+
+  it("the owner cannot read or write their own race debrief", async () => {
+    const owner = testEnv.authenticatedContext(OWNER_UID);
+    const path = `users/${OWNER_UID}/raceDebriefs/${KEY}`;
+    await assertFails(getDoc(doc(owner.firestore(), path)));
+    await assertFails(setDoc(doc(owner.firestore(), path), { status: "skipped" }));
+    await assertFails(updateDoc(doc(owner.firestore(), path), { status: "skipped" }));
+    await assertFails(deleteDoc(doc(owner.firestore(), path)));
+  });
+
+  it("another user cannot read or write it", async () => {
+    const other = testEnv.authenticatedContext(OTHER_UID);
+    await assertFails(getDoc(doc(other.firestore(), `users/${OWNER_UID}/raceDebriefs/${KEY}`)));
+    await assertFails(setDoc(doc(other.firestore(), `users/${OWNER_UID}/raceDebriefs/new`), { status: "skipped" }));
+  });
+
+  it("a group member cannot read or write the group's after-race record", async () => {
+    const member = testEnv.authenticatedContext(OWNER_UID);
+    const path = `groups/${GROUP_ID}/afterRace/${KEY}`;
+    await assertFails(getDoc(doc(member.firestore(), path)));
+    await assertFails(setDoc(doc(member.firestore(), path), { eventName: "Other" }));
+    await assertFails(deleteDoc(doc(member.firestore(), path)));
+  });
+});
+
 describe("default-deny for anything else", () => {
   it("rejects reads on an undeclared top-level collection", async () => {
     const owner = testEnv.authenticatedContext(OWNER_UID);
