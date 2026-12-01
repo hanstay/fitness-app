@@ -24,6 +24,7 @@ interface IntervalsActivity {
   name?: string;
   distance?: number;
   moving_time?: number;
+  elapsed_time?: number;
   average_speed?: number;
   average_heartrate?: number;
   icu_training_load?: number;
@@ -171,6 +172,7 @@ export async function syncIntervalsActivitiesForUser(
       name: a.name ?? null,
       distance_km: a.distance ? Math.round((a.distance / 1000) * 100) / 100 : null,
       duration_s: a.moving_time ?? null,
+      elapsed_s: a.elapsed_time ?? null,
       pace: formatPace(a.average_speed, type),
       avg_hr: a.average_heartrate ? Math.round(a.average_heartrate) : null,
       training_load: a.icu_training_load ?? null,

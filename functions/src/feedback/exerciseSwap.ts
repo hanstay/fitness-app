@@ -15,6 +15,7 @@ import { normalizeDay } from "../lib/days";
 import { SessionOutput } from "../lib/schemas";
 import { isStaleGeneration } from "../lib/staleGeneration";
 import { loadExerciseVocabulary } from "../generate/groundingData";
+import { localDate, validTimeZone } from "../lib/timeZone";
 
 /** Suggestion requests per athlete per day (UTC); each one is a model call. */
 export const SWAP_SUGGESTIONS_PER_DAY = 10;
@@ -124,7 +125,7 @@ export const suggestExerciseSwaps = onCall({ secrets: ["ANTHROPIC_API_KEY"], tim
   async function suggest() {
     const athlete = userSnap.get("athlete") ?? {};
     const [vocabulary, painNotes] = await Promise.all([
-      loadExerciseVocabulary(db, uid, 40),
+      loadExerciseVocabulary(db, uid, localDate(new Date(), validTimeZone(summary.get("timeZone"))), 40),
       db.collection(`users/${uid}/feedbackNotes`).where("status", "in", ["pending", "open"]).get(),
     ]);
     const painLines = painNotes.docs

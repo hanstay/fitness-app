@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { programSchema, PROGRAM_SHARED_FIELDS, PROGRAM_INDIVIDUAL_FIELDS } from "../src/lib/schemas";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { programSchema, PROGRAM_SHARED_FIELDS, PROGRAM_INDIVIDUAL_FIELDS, groupEventInputSchema } from "../src/lib/schemas";
+import { groupDetailsInputSchema } from "../src/generate/groupDetailsInput";
 
 describe("PROGRAM_SHARED_FIELDS / PROGRAM_INDIVIDUAL_FIELDS", () => {
   it("together cover exactly programSchema's keys, with no overlap", () => {
@@ -11,5 +12,68 @@ describe("PROGRAM_SHARED_FIELDS / PROGRAM_INDIVIDUAL_FIELDS", () => {
 
     const covered = new Set([...shared, ...individual]);
     expect(covered).toEqual(fullKeys);
+  });
+});
+
+describe("groupEventInputSchema", () => {
+  it.each([
+    ["a single-day event", { name: "Race", date: "2026-12-06" }],
+    ["a multi-day event", { name: "Stage race", date: "2026-12-06", endDate: "2026-12-08" }],
+    ["a one-day event whose endDate is its date", { name: "Race", date: "2026-12-06", endDate: "2026-12-06" }],
+    ["a finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: 95.5 }],
+    ["a finish time of a whole week", { name: "Race", date: "2026-12-06", finishTimeMinutes: 10080 }],
+    ["null optional fields", { name: "Race", date: null, endDate: null, finishTimeMinutes: null }],
+  ])("accepts %s", (_, event) => {
+    expect(groupEventInputSchema.safeParse(event).success).toBe(true);
+  });
+
+  it.each([
+    ["a zero finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: 0 }],
+    ["a finish time over a week", { name: "Race", date: "2026-12-06", finishTimeMinutes: 10081 }],
+    ["a negative finish time", { name: "Race", date: "2026-12-06", finishTimeMinutes: -10 }],
+    ["an empty name", { name: "", date: "2026-12-06" }],
+  ])("rejects %s", (_, event) => {
+    expect(groupEventInputSchema.safeParse(event).success).toBe(false);
+  });
+
+  it("rejects an endDate before the date", () => {
+    expect(groupEventInputSchema.safeParse({ name: "Stage race", date: "2026-12-08", endDate: "2026-12-06" }).success).toBe(false);
+  });
+
+  it.each([
+    ["date", { name: "Race", date: "next Saturday" }],
+    ["date", { name: "Race", date: "2026-13-45" }],
+    ["endDate", { name: "Race", date: "2026-12-06", endDate: "soon" }],
+  ])("rejects an invalid %s string: %o", (_, event) => {
+    expect(groupEventInputSchema.safeParse(event).success).toBe(false);
+  });
+});
+
+describe("groupDetailsInputSchema events caps", () => {
+  const NOW = new Date("2026-11-30T12:00:00Z");
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  });
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
+  const upcoming = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Upcoming ${i}`, date: `2027-01-${String(i + 1).padStart(2, "0")}` }));
+  const past = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Past ${i}`, date: `2025-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}` }));
+  const details = (events: unknown[]) => ({ goal: "Train together", daysPerWeek: 4, events });
+
+  it.each([
+    ["10 upcoming events", upcoming(10), true],
+    ["11 upcoming events", upcoming(11), false],
+    ["11 past events", past(11), true],
+    ["10 upcoming and 40 past events, 50 in total", [...upcoming(10), ...past(40)], true],
+    ["50 past events", past(50), true],
+    ["10 upcoming and 41 past events, 51 in total", [...upcoming(10), ...past(41)], false],
+    ["51 past events", past(51), false],
+    ["10 upcoming and a multi-day event still running", [...upcoming(10), { name: "Stage race", date: "2026-11-29", endDate: "2026-12-01" }], false],
+    ["10 upcoming and a multi-day event that ended yesterday", [...upcoming(10), { name: "Stage race", date: "2026-11-27", endDate: "2026-11-29" }], true],
+    ["10 upcoming and an event today", [...upcoming(10), { name: "Today's race", date: "2026-11-30" }], false],
+  ])("%s: accepted is %s", (_, events, accepted) => {
+    expect(groupDetailsInputSchema.safeParse(details(events)).success).toBe(accepted);
   });
 });

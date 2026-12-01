@@ -15,6 +15,8 @@ import {
   buildExerciseVocabulary, formatExerciseVocabulary, formatPrescription, PrescriptionProgram,
   hrZoneLabel, formatHrZoneLegend, formatLaps, ActivityLap,
 } from "../lib/trainingLog";
+import { addDays } from "../lib/checkinFormat";
+import { localDate } from "../lib/timeZone";
 
 export interface ActivityDoc {
   date?: string | null;
@@ -65,9 +67,9 @@ export function formatActivityLine(a: ActivityDoc): string {
   return laps ? `${line}\n  ${laps}` : line;
 }
 
-function tsToDate(ts: unknown): string | null {
+function tsToDate(ts: unknown, timeZone: string | undefined): string | null {
   const d = (ts as { toDate?: () => Date } | null)?.toDate?.();
-  return d ? d.toISOString().slice(0, 10) : null;
+  return d ? localDate(d, timeZone) : null;
 }
 
 function daysBetween(from: string, to: string): number {
@@ -95,9 +97,9 @@ async function loadStrengthSessions(db: Firestore, uid: string): Promise<Strengt
 }
 
 /** Just the athlete's Hevy exercise names — used for each member when designing a group's shared sessions. */
-export async function loadExerciseVocabulary(db: Firestore, uid: string, max = 40): Promise<string> {
+export async function loadExerciseVocabulary(db: Firestore, uid: string, today: string, max = 40): Promise<string> {
   const sessions = await loadStrengthSessions(db, uid);
-  return formatExerciseVocabulary(buildExerciseVocabulary(sessions, new Date().toISOString().slice(0, 10), 90, max));
+  return formatExerciseVocabulary(buildExerciseVocabulary(sessions, today, 90, max));
 }
 
 /**
@@ -108,9 +110,10 @@ export async function loadExerciseVocabulary(db: Firestore, uid: string, max = 4
 export async function gatherGroundingData(
   db: Firestore,
   uid: string,
-  comparisonProgram: PrescriptionProgram | null
+  comparisonProgram: PrescriptionProgram | null,
+  today: string,
+  timeZone: string | undefined
 ): Promise<GroundingData> {
-  const today = new Date().toISOString().slice(0, 10);
   const [summarySnap, activitiesSnap, sessions] = await Promise.all([
     db.doc(`users/${uid}/state/summary`).get(),
     db.collection(`users/${uid}/activities`).orderBy("date", "desc").limit(40).get().catch(() => null),
@@ -128,7 +131,7 @@ export async function gatherGroundingData(
   if (sessions.length === 0) {
     freshnessLines.push("- Hevy: no sessions imported.");
   } else {
-    const importedOn = tsToDate(hevyStatus?.parsedAt);
+    const importedOn = tsToDate(hevyStatus?.parsedAt, timeZone);
     const gap = latestSession ? daysBetween(latestSession, today) : null;
     freshnessLines.push(
       `- Hevy: last export imported ${importedOn ?? "unknown date"}; latest logged session ${latestSession}` +
@@ -139,7 +142,7 @@ export async function gatherGroundingData(
   }
   if (icuStatus?.connected) {
     freshnessLines.push(
-      `- intervals.icu: last synced ${tsToDate(icuStatus.lastSyncedAt) ?? "unknown"}; training load as of ${wellness?.asOf ?? "n/a"}`
+      `- intervals.icu: last synced ${tsToDate(icuStatus.lastSyncedAt, timeZone) ?? "unknown"}; training load as of ${wellness?.asOf ?? "n/a"}`
     );
   } else {
     freshnessLines.push("- intervals.icu: not connected.");
@@ -147,7 +150,7 @@ export async function gatherGroundingData(
   const freshnessBlock = freshnessLines.join("\n");
 
   // ---- Activities (runs, rides, classes logged via intervals.icu).
-  const logSince = new Date(Date.now() - LOG_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const logSince = addDays(today, -LOG_DAYS);
   const activities: ActivityDoc[] = activitiesSnap
     ? activitiesSnap.docs.map((d) => d.data() as ActivityDoc).filter((a) => !a.date || a.date >= logSince)
     : [];
