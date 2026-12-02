@@ -1226,3 +1226,13 @@ describe("debriefLinks", () => {
     expect(debriefLinks(null)).toEqual([{ label: "Go to Today", href: "dashboard.html" }]);
   });
 });
+
+describe("client event id format", () => {
+  it("is the same pattern the server validates", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { EVENT_ID } = await import("../src/lib/eventIdFormat");
+    const source = readFileSync(new URL("../../public/js/after-race-view.js", import.meta.url), "utf8");
+    const client = source.match(/const EVENT_ID = (\/.*\/);/)?.[1];
+    expect(client).toBe(String(EVENT_ID));
+  });
+});
