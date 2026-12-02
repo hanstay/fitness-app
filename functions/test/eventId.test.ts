@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { EVENT_ID, eventDocId, eventIdOf, legacyEventKey } from "../src/lib/eventId";
+import { eventDocId, eventIdOf, legacyEventKey } from "../src/lib/eventId";
+import { EVENT_ID } from "../src/lib/eventIdFormat";
 
 const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
 const race = { name: "City Doubles Race", date: "2026-11-29" };

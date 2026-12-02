@@ -4,7 +4,8 @@
 // the callables are in checkin/raceDebrief.ts.
 import { addDays, daysBetween, shortDate } from "./checkinFormat";
 import { DatedEvent, isPastEvent, lastDayOf } from "./eventReconciliation";
-import { eventDocId, eventIdOf, normalName, storedEventId } from "./eventId";
+import { eventDocId, eventIdOf } from "./eventId";
+import { normalName, storedEventId } from "./eventIdFormat";
 import { RoadmapPhaseForDecision, passedEventToRecoverFrom, phaseDates } from "./programDecisions";
 import { MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, daysBeforeNextEventLeadUp } from "./recovery";
 import type { RaceDebriefAnswers } from "./schemas";

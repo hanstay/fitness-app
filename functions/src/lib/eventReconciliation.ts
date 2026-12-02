@@ -7,7 +7,7 @@
 //      group's roadmap even once the group has its own authoritative list.
 // Pure — no Firebase dependency, unit-testable without any API call.
 import type { EventOutput } from "./schemas";
-import { storedEventId } from "./eventId";
+import { storedEventId } from "./eventIdFormat";
 
 export interface DatedEvent {
   name: string;

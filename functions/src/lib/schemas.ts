@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { WEEKDAYS } from "./days";
 import { validTimeZone } from "./timeZone";
-import { EVENT_ID } from "./eventId";
+import { EVENT_ID } from "./eventIdFormat";
 
 export const bodyScanExtractionSchema = z.object({
   weight_kg: z.number().min(20).max(300).nullable(),
