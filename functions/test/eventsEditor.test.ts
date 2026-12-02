@@ -142,10 +142,22 @@ describe("saving the Profile events editor", () => {
     expect(mergeEventsForSave([], [])).toEqual([]);
   });
 
-  it("does not duplicate a race that appears once in each input", () => {
-    const saved = mergeEventsForSave(upcoming, past);
-    const keys = saved.map((e) => `${e.date}|${e.name}`);
-    expect(new Set(keys).size).toBe(keys.length);
+  it("does not dedupe: the same event in both lists is kept twice", () => {
+    const same = { name: "City Doubles Race", date: "2026-10-12", finishTimeMinutes: 118 };
+    const saved = mergeEventsForSave([{ ...same, finishTimeMinutes: 125, endDate: "2026-10-13" }], [same]);
+    expect(saved).toEqual([{ ...same, finishTimeMinutes: 125, endDate: "2026-10-13" }, same]);
+  });
+
+  it("keeps an upcoming row dated in the past, as the page may have crossed midnight or the date was typed", () => {
+    const late = { name: "Late Run", date: "2020-01-01" };
+    expect(mergeEventsForSave([late, ...upcoming], past)).toEqual([late, ...upcoming, ...past]);
+    expect(mergeEventsForSave([late], [])).toEqual([late]);
+  });
+
+  it("keeps an upcoming row sharing a name with a past event but not its date", () => {
+    const sameName = { name: "City Doubles Race", date: "2027-10-11" };
+    const saved = mergeEventsForSave([sameName], past);
+    expect(saved).toEqual([sameName, ...past]);
   });
 
   it("does not change its inputs or return either of them", () => {
