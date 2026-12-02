@@ -985,3 +985,26 @@ describe("pastEventRows", () => {
     expect({ v, events }).toEqual(copies);
   });
 });
+
+describe("debriefLinks", () => {
+  type Link = { label: string; href: string };
+  const debriefLinks = (state: unknown): Link[] =>
+    (afterRaceViewModule as unknown as { debriefLinks: (s: unknown) => Link[] }).debriefLinks(state);
+
+  it("offers a way back to Profile's past events, then Today, for a past debrief", () => {
+    expect(debriefLinks({ mode: "read", past: true })).toEqual([
+      { label: "Back to past events", href: "profile.html#pastEvents" },
+      { label: "Go to Today", href: "dashboard.html" },
+    ]);
+  });
+
+  it("offers only Today for the current event's debrief", () => {
+    expect(debriefLinks({ mode: "read" })).toEqual([{ label: "Go to Today", href: "dashboard.html" }]);
+    expect(debriefLinks({ mode: "read", past: false })).toEqual([{ label: "Go to Today", href: "dashboard.html" }]);
+  });
+
+  it("offers only Today when there is nothing to show", () => {
+    expect(debriefLinks({ mode: "none" })).toEqual([{ label: "Go to Today", href: "dashboard.html" }]);
+    expect(debriefLinks(null)).toEqual([{ label: "Go to Today", href: "dashboard.html" }]);
+  });
+});
