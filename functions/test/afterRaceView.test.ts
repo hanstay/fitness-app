@@ -1230,8 +1230,9 @@ describe("debriefLinks", () => {
 describe("client event id format", () => {
   it("is the same pattern the server validates", async () => {
     const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
     const { EVENT_ID } = await import("../src/lib/eventIdFormat");
-    const source = readFileSync(new URL("../../public/js/after-race-view.js", import.meta.url), "utf8");
+    const source = readFileSync(resolve(__dirname, "../../public/js/after-race-view.js"), "utf8");
     const client = source.match(/const EVENT_ID = (\/.*\/);/)?.[1];
     expect(client).toBe(String(EVENT_ID));
   });
