@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { programSchema, PROGRAM_SHARED_FIELDS, PROGRAM_INDIVIDUAL_FIELDS, groupEventInputSchema } from "../src/lib/schemas";
-import { groupDetailsInputSchema } from "../src/generate/groupDetailsInput";
+import { groupDetailsInputSchema, groupDetailsInputSchemaFor, groupEventsSchemaFor } from "../src/generate/groupDetailsInput";
 
 describe("PROGRAM_SHARED_FIELDS / PROGRAM_INDIVIDUAL_FIELDS", () => {
   it("together cover exactly programSchema's keys, with no overlap", () => {
@@ -75,6 +75,43 @@ describe("groupDetailsInputSchema events caps", () => {
     ["10 upcoming and an event today", [...upcoming(10), { name: "Today's race", date: "2026-11-30" }], false],
   ])("%s: accepted is %s", (_, events, accepted) => {
     expect(groupDetailsInputSchema.safeParse(details(events)).success).toBe(accepted);
+  });
+});
+
+describe("groupDetailsInputSchemaFor and groupEventsSchemaFor take the caller's today", () => {
+  const upcoming = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Upcoming ${i}`, date: `2027-01-${String(i + 1).padStart(2, "0")}` }));
+  const details = (events: unknown[]) => ({ goal: "Train together", daysPerWeek: 4, events });
+  const edge = { name: "Edge race", date: "2026-12-01" };
+
+  it.each([
+    ["the edge event ended yesterday", "2026-12-02", true],
+    ["the edge event is today", "2026-12-01", false],
+    ["the edge event is tomorrow", "2026-11-30", false],
+  ])("10 upcoming plus one more: %s", (_, today, accepted) => {
+    expect(groupDetailsInputSchemaFor(today).safeParse(details([...upcoming(10), edge])).success).toBe(accepted);
+    expect(groupEventsSchemaFor(today).safeParse([...upcoming(10), edge]).success).toBe(accepted);
+  });
+
+  it("counts a multi-day event by its last day against the given today", () => {
+    const stage = { name: "Stage race", date: "2026-11-29", endDate: "2026-12-01" };
+    expect(groupEventsSchemaFor("2026-12-01").safeParse([...upcoming(10), stage]).success).toBe(false);
+    expect(groupEventsSchemaFor("2026-12-02").safeParse([...upcoming(10), stage]).success).toBe(true);
+  });
+
+  it("keeps the 50-event total cap whatever today is", () => {
+    const events = Array.from({ length: 51 }, (_, i) => ({ name: `Old ${i}`, date: "2020-01-01" }));
+    expect(groupEventsSchemaFor("2026-12-01").safeParse(events).success).toBe(false);
+  });
+
+  it("is the same as the default schema when given the UTC today", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
+    try {
+      const events = [...upcoming(10), edge];
+      expect(groupDetailsInputSchemaFor("2026-12-01").safeParse(details(events)).success)
+        .toBe(groupDetailsInputSchema.safeParse(details(events)).success);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
