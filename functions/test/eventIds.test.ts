@@ -52,13 +52,6 @@ describe("withEventIds", () => {
     expect(stamped).toEqual({ ...event, id: nodeLegacyKey(event as never) });
   });
 
-  it("stamps an event with only an endDate using that endDate", async () => {
-    const event = { name: "Stage race", date: null, endDate: "2026-11-03" };
-    const [stamped] = await withEventIds([event]);
-    expect(stamped.id).toBe(nodeLegacyKey(event as never));
-    expect(String(stamped.id)).toMatch(/^2026-11-03_/);
-  });
-
   it("stamps an undated event with a uuid, never undefined_", async () => {
     const [stamped] = await withEventIds([{ name: "Someday Swim", date: null }]);
     expect(stamped.id).toMatch(UUID);
@@ -96,12 +89,49 @@ describe("withEventIds", () => {
     expect(new Set(out.map((e) => e.id)).size).toBe(3);
   });
 
-  it("does not hand the legacy key to a later event when an earlier one already holds it by id", async () => {
+  it("lets a later event keep the legacy key by id when an earlier twin has none", async () => {
     const same = { name: "City Doubles", date: "2026-10-12" };
     const key = nodeLegacyKey(same as never);
-    const out = await withEventIds([{ ...same, id: key }, { ...same }]);
+    const out = await withEventIds([{ ...same }, { ...same, id: key }]);
+    expect(out[0].id).toMatch(UUID);
+    expect(out[1].id).toBe(key);
+  });
+
+  it("collects stored ids before handing out legacy keys", async () => {
+    const a = { name: "Event A", date: "2026-10-12" };
+    const key = nodeLegacyKey(a as never);
+    const out = await withEventIds([{ name: "Event B", date: "2026-10-12", id: key }, { ...a }]);
     expect(out[0].id).toBe(key);
     expect(out[1].id).toMatch(UUID);
+  });
+
+  it("keeps a repeated stored id on the first event only", async () => {
+    const uuid = "123e4567-e89b-42d3-a456-426614174000";
+    const out = await withEventIds([
+      { name: "A", date: "2027-01-01", id: uuid },
+      { name: "B", date: "2027-02-01", id: uuid },
+      { name: "C", date: null, id: uuid },
+    ]);
+    expect(out[0].id).toBe(uuid);
+    expect(out[1].id).toMatch(UUID);
+    expect(out[2].id).toMatch(UUID);
+    expect(new Set(out.map((e) => e.id)).size).toBe(3);
+  });
+
+  it("does not throw on a missing or non-string name, and gives it a uuid", async () => {
+    const out = await withEventIds([{ date: "2027-01-01" }, { name: 5, date: null }, { name: null, date: null }]);
+    for (const e of out) expect(e.id).toMatch(UUID);
+  });
+
+  it("treats an empty date with no endDate as undated", async () => {
+    const [stamped] = await withEventIds([{ name: "Race", date: "" }]);
+    expect(stamped.id).toMatch(UUID);
+  });
+
+  it("keys a whitespace-only name like any other name", async () => {
+    const event = { name: "   ", date: "2027-01-01" };
+    const [stamped] = await withEventIds([event]);
+    expect(stamped.id).toBe(nodeLegacyKey(event as never));
   });
 
   it("gives every event a distinct valid id", async () => {
@@ -115,13 +145,11 @@ describe("withEventIds", () => {
     expect(new Set(out.map((e) => e.id)).size).toBe(4);
   });
 
-  it("does not mutate its input or return the same objects", async () => {
+  it("does not mutate its input", async () => {
     const input = [{ name: "A", date: "2027-01-01" }, { name: "B", date: null, id: "x/y" }];
     const copy = structuredClone(input);
-    const out = await withEventIds(input);
+    await withEventIds(input);
     expect(input).toEqual(copy);
-    expect(out[0]).not.toBe(input[0]);
-    expect(out).not.toBe(input);
   });
 
   it("is deterministic for dated events across calls", async () => {

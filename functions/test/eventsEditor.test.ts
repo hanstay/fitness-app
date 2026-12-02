@@ -1,10 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 // @ts-expect-error: a browser module with no types
-import { isPastEvent, splitEvents, collectEvents, shiftEndDate } from "../../public/js/events-editor.js";
+import { isPastEvent, splitEvents, collectEvents, shiftEndDate, keptFieldsOf, eventsForEditing } from "../../public/js/events-editor.js";
 // @ts-expect-error: a browser module with no types
 import * as editorModule from "../../public/js/events-editor.js";
+import { legacyEventKey as nodeLegacyKey } from "../src/lib/eventId";
 import { reconcileEvents } from "../src/lib/eventReconciliation";
 
 const TODAY = "2026-11-30";
@@ -69,10 +68,26 @@ describe("collectEvents", () => {
 
   describe("event ids", () => {
     const existing = "2026-10-01_0123456789";
+    const uuid = "123e4567-e89b-42d3-a456-426614174000";
+    const rowFor = (event: Record<string, unknown>, name = event.name as string, date = (event.date as string) ?? "") =>
+      row(name, date, keptFieldsOf(event));
+
+    it("keptFieldsOf carries the id with the other kept fields", () => {
+      expect(keptFieldsOf({ name: "Hyrox", date: "2026-10-01", id: existing, endDate: "2026-10-02", finishTimeMinutes: 85 })).toEqual({
+        id: existing, endDate: "2026-10-02", finishTimeMinutes: 85,
+      });
+    });
 
     it("keeps an existing id through a rename and a date change", () => {
-      const rows = [row("Renamed Hyrox", "2026-10-08", { id: existing, finishTimeMinutes: 85 })];
-      expect(collectEvents(container(rows))).toEqual([{ name: "Renamed Hyrox", date: "2026-10-08", finishTimeMinutes: 85, id: existing }]);
+      const event = { name: "Hyrox", date: "2026-10-01", id: existing, finishTimeMinutes: 85 };
+      expect(collectEvents(container([rowFor(event, "Renamed Hyrox", "2026-10-08")]))).toEqual([
+        { name: "Renamed Hyrox", date: "2026-10-08", finishTimeMinutes: 85, id: existing },
+      ]);
+    });
+
+    it("never overwrites an existing uuid", () => {
+      const event = { name: "A", date: null, id: uuid };
+      expect(collectEvents(container([rowFor(event)]))[0].id).toBe(uuid);
     });
 
     it("assigns a fresh uuid to a row without an id, different for each row", () => {
@@ -82,9 +97,9 @@ describe("collectEvents", () => {
       expect(out[0].id).not.toBe(out[1].id);
     });
 
-    it("never overwrites an existing uuid", () => {
-      const uuid = "123e4567-e89b-42d3-a456-426614174000";
-      expect(collectEvents(container([row("A", "", { id: uuid })]))[0].id).toBe(uuid);
+    it.each([["a/b"], [""], [123], ["2026-10-01_ABCDEF0123"]])("replaces the invalid id %j with a uuid", (bad) => {
+      const out = collectEvents(container([row("A", "2027-01-01", { id: bad })]));
+      expect(out[0].id).toMatch(UUID);
     });
 
     it("does not add an id to a row without a name", () => {
@@ -97,10 +112,34 @@ describe("collectEvents", () => {
   });
 });
 
-describe("renderEventsEditor", () => {
-  it("keeps id among the fields a row carries through editing", () => {
-    const rowSource = readFileSync(join(__dirname, "../../public/js/events-editor.js"), "utf8");
-    expect(rowSource).toMatch(/const KEPT_FIELDS = \[[^\]]*"id"[^\]]*\]/);
+describe("eventsForEditing", () => {
+  const today = "2026-12-02";
+  const rowFor = (event: Record<string, unknown>, name: string) => ({
+    keptFields: keptFieldsOf(event),
+    querySelector: (selector: string) => ({ ".event-name": { value: name }, ".event-date": { value: (event.date as string) ?? "" } } as Record<string, { value: string }>)[selector],
+  });
+
+  it("stamps legacy events so a renamed row keeps the old key", async () => {
+    const legacy = { name: "Hyrox London", date: "2027-03-01" };
+    const { upcoming } = await eventsForEditing([legacy], today);
+    expect(upcoming[0].id).toBe(nodeLegacyKey(legacy as never));
+    const rows = [rowFor(upcoming[0], "Hyrox Manchester")];
+    const saved = collectEvents({ querySelectorAll: () => rows });
+    expect(saved).toEqual([{ name: "Hyrox Manchester", date: "2027-03-01", id: nodeLegacyKey(legacy as never) }]);
+  });
+
+  it("returns past events with their stamped ids, split from upcoming", async () => {
+    const pastEvent = { name: "Harbour 10K", date: "2026-03-01", finishTimeMinutes: 55 };
+    const next = { name: "Spring Marathon", date: "2027-04-04" };
+    const { upcoming, past } = await eventsForEditing([pastEvent, next], today);
+    expect(past).toEqual([{ ...pastEvent, id: nodeLegacyKey(pastEvent as never) }]);
+    expect(upcoming).toEqual([{ ...next, id: nodeLegacyKey(next as never) }]);
+  });
+
+  it("gives undated events a uuid and handles no events", async () => {
+    const { upcoming } = await eventsForEditing([{ name: "Someday Swim", date: null }], today);
+    expect(upcoming[0].id).toMatch(UUID);
+    expect(await eventsForEditing([], today)).toEqual({ upcoming: [], past: [] });
   });
 });
 
