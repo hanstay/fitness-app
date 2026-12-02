@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { eventKey } from "../src/lib/afterRace";
 import { EVENT_ID, eventIdOf, legacyEventKey } from "../src/lib/eventId";
 
 const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
@@ -45,16 +44,6 @@ describe("legacyEventKey", () => {
     expect(legacyEventKey({ name: "City Doubles Race", date: null, endDate: "2026-11-29" })).toBe(LEGACY);
   });
 
-  it("matches afterRace's eventKey for every shape of event", () => {
-    const events = [
-      race,
-      { name: "Ultra", date: "2026-12-05", endDate: "2026-12-07" },
-      { name: "Ultra", date: null, endDate: "2026-12-07" },
-      { name: "Zürich İstanbul Run ", date: "2026-03-01" },
-    ];
-    for (const e of events) expect(legacyEventKey(e)).toBe(eventKey(e));
-  });
-
   it("ignores any id on the event", () => {
     expect(legacyEventKey({ ...race, id: UUID } as typeof race)).toBe(LEGACY);
   });
@@ -62,9 +51,9 @@ describe("legacyEventKey", () => {
 
 describe("eventIdOf", () => {
   it("is the legacy key for an event with no id, as today", () => {
-    expect(eventIdOf(race)).toBe(eventKey(race));
-    expect(eventIdOf({ ...race, id: null })).toBe(eventKey(race));
-    expect(eventIdOf({ ...race, id: undefined })).toBe(eventKey(race));
+    expect(eventIdOf(race)).toBe(legacyEventKey(race));
+    expect(eventIdOf({ ...race, id: null })).toBe(legacyEventKey(race));
+    expect(eventIdOf({ ...race, id: undefined })).toBe(legacyEventKey(race));
   });
 
   it("is a valid uuid id as it stands, whatever the name and date say", () => {
@@ -78,7 +67,7 @@ describe("eventIdOf", () => {
   });
 
   it("equals the computed key when the id is the legacy key", () => {
-    expect(eventIdOf({ ...race, id: LEGACY })).toBe(eventKey(race));
+    expect(eventIdOf({ ...race, id: LEGACY })).toBe(legacyEventKey(race));
   });
 
   it.each([
@@ -91,7 +80,7 @@ describe("eventIdOf", () => {
     ["a braced uuid", `{${UUID}}`],
     ["a legacy key with uppercase hex", "2026-11-29_CE4DABBBC4"],
   ])("treats %s as no id and falls back to the legacy key", (_, id) => {
-    expect(eventIdOf({ ...race, id })).toBe(eventKey(race));
+    expect(eventIdOf({ ...race, id })).toBe(legacyEventKey(race));
   });
 
   it("gives an undated event with a uuid its uuid, never an undefined_ key", () => {

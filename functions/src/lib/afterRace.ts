@@ -4,7 +4,7 @@
 // the callables are in checkin/raceDebrief.ts.
 import { addDays, daysBetween, shortDate } from "./checkinFormat";
 import { DatedEvent, isPastEvent, lastDayOf } from "./eventReconciliation";
-import { eventIdOf, legacyEventKey, normalName, storedEventId } from "./eventId";
+import { eventIdOf, normalName, storedEventId } from "./eventId";
 import { RoadmapPhaseForDecision, passedEventToRecoverFrom, phaseDates } from "./programDecisions";
 import { MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, daysBeforeNextEventLeadUp } from "./recovery";
 import type { RaceDebriefAnswers } from "./schemas";
@@ -26,8 +26,6 @@ export interface NextGoal {
   choice: "event" | "noEvent";
   at: unknown;
 }
-
-export const eventKey = legacyEventKey;
 
 function asAfterRaceEvent(event: DatedEvent): AfterRaceEvent {
   return { key: eventIdOf(event), name: event.name, date: (event.date ?? event.endDate) as string, endDate: event.endDate ?? null };

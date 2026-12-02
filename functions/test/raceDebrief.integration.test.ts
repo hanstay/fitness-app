@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { getAfterRace, saveRaceDebrief, generateRaceDebrief, setNextGoal } from "../src/checkin/raceDebrief";
-import { eventKey } from "../src/lib/afterRace";
+import { legacyEventKey } from "../src/lib/eventId";
 import { phaseDates } from "../src/lib/programDecisions";
 import { addDays } from "../src/lib/checkinFormat";
 import { planRecovery } from "../src/generate/recoveryPlan";
@@ -36,7 +36,7 @@ const SG = "Asia/Singapore";
 const KIRITIMATI = "Pacific/Kiritimati";
 const PAGO = "Pacific/Pago_Pago";
 const RACE = { name: "City Half", date: "2026-11-29" };
-const KEY = eventKey(RACE);
+const KEY = legacyEventKey(RACE);
 const LAST_DAY = "2026-11-29";
 const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
 
@@ -209,7 +209,7 @@ describe("getAfterRace", () => {
     setNow("2026-12-07T04:00:00Z");
     expect((await call(getAfterRace, "s5", { timeZone: SG })).banner).toBeNull();
     setNow("2026-12-08T04:00:00Z");
-    expect(await call(getAfterRace, "s5", { timeZone: SG })).toMatchObject({ event: { key: eventKey(ultra), date: "2026-12-05", endDate: "2026-12-07" }, banner: { kind: "howDidItGo" } });
+    expect(await call(getAfterRace, "s5", { timeZone: SG })).toMatchObject({ event: { key: legacyEventKey(ultra), date: "2026-12-05", endDate: "2026-12-07" }, banner: { kind: "howDidItGo" } });
     await db.doc("users/s5/activities/a1").set({ date: "2026-12-06", type: "Run", name: "Day two", duration_s: 20000 });
     expect((await call(getAfterRace, "s5", { timeZone: SG })).banner).toMatchObject({ kind: "done" });
   });
@@ -951,7 +951,7 @@ describe("permanent event ids", () => {
   const U = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
   const U2 = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
   const DOUBLES = { name: "City Doubles Race", date: "2026-11-29" };
-  const DKEY = eventKey(DOUBLES);
+  const DKEY = legacyEventKey(DOUBLES);
   const view = (uid: string, timeZone = SG) => call(getAfterRace, uid, { timeZone });
   const seedGroupWith = async (events: object[]) => {
     const program = await seedGroup();

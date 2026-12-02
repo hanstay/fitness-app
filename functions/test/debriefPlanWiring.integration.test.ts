@@ -8,7 +8,7 @@ import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { FIXTURES, defaultFixtureResponse } from "./fixtures/llmFixtures";
 import { runGenerateProgram } from "../src/generate/generateProgram";
 import { saveRaceDebrief } from "../src/checkin/raceDebrief";
-import { eventKey } from "../src/lib/afterRace";
+import { legacyEventKey } from "../src/lib/eventId";
 import * as afterRace from "../src/lib/afterRace";
 import { phaseDates } from "../src/lib/programDecisions";
 
@@ -24,7 +24,7 @@ const SG = "Asia/Singapore";
 const KIRITIMATI = "Pacific/Kiritimati";
 const PAGO = "Pacific/Pago_Pago";
 const RACE = { name: "City Half", date: "2026-11-29" };
-const KEY = eventKey(RACE);
+const KEY = legacyEventKey(RACE);
 const NEXT = { name: "Spring Marathon", date: "2027-03-20" };
 const EVIDENCE = "Went out too fast and faded after 15 km.";
 const INJURY_NOTE = (afterRace as unknown as { INJURY_NOTE_LABEL: string }).INJURY_NOTE_LABEL;
@@ -359,7 +359,7 @@ describe("tune-ups and easy days are unaffected", () => {
 
 describe("group", () => {
   const GROUP_RACE = { name: "Relay Race", date: "2026-09-12" };
-  const GKEY = eventKey(GROUP_RACE);
+  const GKEY = legacyEventKey(GROUP_RACE);
   const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
   const peak = { ...fixture.roadmap[0], phase: "Peak", startDate: "2026-08-20", endDate: "2026-09-12" };
 

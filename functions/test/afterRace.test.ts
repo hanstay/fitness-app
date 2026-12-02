@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
-  eventKey, findAfterRaceEvent, recoveryAdjustDays, groupAdjustment, adjustedRecoveryEnd, didNotRaceRecoveryEnd,
+  findAfterRaceEvent, recoveryAdjustDays, groupAdjustment, adjustedRecoveryEnd, didNotRaceRecoveryEnd,
   nextGoalOpen, debriefNextLine, afterRaceBrief,
 } from "../src/lib/afterRace";
+import { legacyEventKey } from "../src/lib/eventId";
 import { addDays, shortDate } from "../src/lib/checkinFormat";
 
 const phase = (name: string, startDate: string, endDate: string) => ({ phase: name, startDate, endDate, dates: `${startDate} to ${endDate}` });
@@ -13,21 +14,21 @@ const roadmapTo = (lastDay: string, recoveryDays: number | null = null) => [
 ];
 const race = { name: "City Half", date: "2026-11-29" };
 
-describe("eventKey", () => {
+describe("legacyEventKey", () => {
   it("is the start date and a short hash of the trimmed, lower-cased name", () => {
-    const key = eventKey(race);
+    const key = legacyEventKey(race);
     expect(key).toMatch(/^2026-11-29_[0-9a-f]{10}$/);
-    expect(eventKey({ name: "  city HALF ", date: "2026-11-29" })).toBe(key);
+    expect(legacyEventKey({ name: "  city HALF ", date: "2026-11-29" })).toBe(key);
   });
 
   it("uses the start date for a multi-day event, and the end date when there is no start", () => {
-    expect(eventKey({ name: "Ultra", date: "2026-12-05", endDate: "2026-12-07" })).toMatch(/^2026-12-05_/);
-    expect(eventKey({ name: "Ultra", date: null, endDate: "2026-12-07" })).toMatch(/^2026-12-07_/);
+    expect(legacyEventKey({ name: "Ultra", date: "2026-12-05", endDate: "2026-12-07" })).toMatch(/^2026-12-05_/);
+    expect(legacyEventKey({ name: "Ultra", date: null, endDate: "2026-12-07" })).toMatch(/^2026-12-07_/);
   });
 
   it("differs by name and by date", () => {
-    expect(eventKey({ name: "Other", date: "2026-11-29" })).not.toBe(eventKey(race));
-    expect(eventKey({ name: race.name, date: "2026-11-30" })).not.toBe(eventKey(race));
+    expect(legacyEventKey({ name: "Other", date: "2026-11-29" })).not.toBe(legacyEventKey(race));
+    expect(legacyEventKey({ name: race.name, date: "2026-11-30" })).not.toBe(legacyEventKey(race));
   });
 });
 
@@ -36,7 +37,7 @@ describe("findAfterRaceEvent", () => {
     findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [race], today, ...over });
 
   it("returns the target event from the viewer's local day after it (edge 1)", () => {
-    expect(find("2026-11-30")).toEqual({ key: eventKey(race), name: race.name, date: "2026-11-29", endDate: null });
+    expect(find("2026-11-30")).toEqual({ key: legacyEventKey(race), name: race.name, date: "2026-11-29", endDate: null });
   });
 
   it("returns nothing on the event day itself (edge 2)", () => {
@@ -49,7 +50,7 @@ describe("findAfterRaceEvent", () => {
     const roadmap = roadmapTo("2026-12-07");
     expect(findAfterRaceEvent({ roadmap, events: [ultra], today: "2026-12-07" })).toBeNull();
     expect(findAfterRaceEvent({ roadmap, events: [ultra], today: "2026-12-08" })).toEqual({
-      key: eventKey(ultra), name: "Ultra", date: "2026-12-05", endDate: "2026-12-07",
+      key: legacyEventKey(ultra), name: "Ultra", date: "2026-12-05", endDate: "2026-12-07",
     });
   });
 
@@ -71,16 +72,16 @@ describe("findAfterRaceEvent", () => {
       roadmap: roadmapTo("2027-02-28"), events: [], today: "2026-12-02",
       history: [{ roadmap: roadmapTo("2026-11-29", 7), events: [race] }],
     });
-    expect(found?.key).toBe(eventKey(race));
+    expect(found?.key).toBe(legacyEventKey(race));
   });
 
   it("prefers the newer passed target over an older event that has a debrief", () => {
     const old = { name: "Old 10k", date: "2026-10-10" };
-    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [old, race], today: "2026-11-30", debriefed: [old] })?.key).toBe(eventKey(race));
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [old, race], today: "2026-11-30", debriefed: [old] })?.key).toBe(legacyEventKey(race));
   });
 
   it("keeps an event that already has a debrief doc", () => {
-    expect(findAfterRaceEvent({ roadmap: [], events: [], today: "2026-12-20", debriefed: [race] })?.key).toBe(eventKey(race));
+    expect(findAfterRaceEvent({ roadmap: [], events: [], today: "2026-12-20", debriefed: [race] })?.key).toBe(legacyEventKey(race));
   });
 
   it("treats an event moved into the future as upcoming, with no banner (edge 23)", () => {
@@ -251,7 +252,7 @@ describe("findAfterRaceEvent with permanent event ids", () => {
   const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
   const OTHER_UUID = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
   const doubles = { name: "City Doubles Race", date: "2026-11-29" };
-  const LEGACY = eventKey(doubles);
+  const LEGACY = legacyEventKey(doubles);
   const withId = <T extends object>(e: T, id: unknown) => ({ ...e, id });
   const find = (over: Partial<Parameters<typeof findAfterRaceEvent>[0]> & { today?: string } = {}) =>
     findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [doubles], today: "2026-11-30", ...over });
@@ -297,7 +298,7 @@ describe("findAfterRaceEvent with permanent event ids", () => {
 
   it("finds a debriefed event with no id by its legacy key, as before", () => {
     const stored = { name: "City Doubles Race", date: "2026-11-20", endDate: null };
-    expect(find({ roadmap: roadmapTo("2027-02-28"), events: [], debriefed: [stored] })?.key).toBe(eventKey(stored));
+    expect(find({ roadmap: roadmapTo("2027-02-28"), events: [], debriefed: [stored] })?.key).toBe(legacyEventKey(stored));
   });
 
   it("does not offer a debriefed event whose id belongs to a current event that moved into the future (edge 4)", () => {
@@ -308,7 +309,7 @@ describe("findAfterRaceEvent with permanent event ids", () => {
 
   it("drops a history event whose id belongs to a renamed current event (edge 19)", () => {
     const old = { name: "City Doubles Race", date: "2026-11-29" };
-    const renamedAhead = withId({ name: "City Doubles Race Final", date: "2027-02-20" }, eventKey(old));
+    const renamedAhead = withId({ name: "City Doubles Race Final", date: "2027-02-20" }, legacyEventKey(old));
     const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
     expect(find({ roadmap: roadmapTo("2027-02-20"), events: [renamedAhead], history, today: "2026-12-02" })).toBeNull();
   });
@@ -370,8 +371,8 @@ describe("findAfterRaceEvent with permanent event ids", () => {
   });
 });
 
-describe("eventKey with permanent event ids", () => {
+describe("legacyEventKey with permanent event ids", () => {
   it("stays the legacy key for an event with no id", () => {
-    expect(eventKey({ name: "City Doubles Race", date: "2026-11-29" })).toBe("2026-11-29_ce4dabbbc4");
+    expect(legacyEventKey({ name: "City Doubles Race", date: "2026-11-29" })).toBe("2026-11-29_ce4dabbbc4");
   });
 });
