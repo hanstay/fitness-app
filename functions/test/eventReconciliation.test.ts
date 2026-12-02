@@ -146,7 +146,16 @@ describe("reconcileEvents with permanent event ids", () => {
     expect(reconcileEvents(llmEvents, stated, today)[0]).not.toHaveProperty("id");
   });
 
-  it("leaves the model's own events without an id when nothing is stated", () => {
-    expect(reconcileEvents(llmEvents, [], today)[0]).not.toHaveProperty("id");
+  it("strips an id the model put on its own events when nothing is stated", () => {
+    const modelEvents = [{ ...llmEvents[0], id: UUID }];
+    const [event] = reconcileEvents(modelEvents, [], today);
+    expect(event).not.toHaveProperty("id");
+    expect(event).toMatchObject({ name: "City Doubles Race" });
+  });
+
+  it("does not take an id from the model's event matched by name", () => {
+    const modelEvents = [{ ...llmEvents[0], id: UUID }];
+    const [event] = reconcileEvents(modelEvents, [{ name: "City Doubles Race", date: "2026-11-29" }], today);
+    expect(event).not.toHaveProperty("id");
   });
 });

@@ -959,7 +959,7 @@ describe("permanent event ids", () => {
     return program;
   };
   const debriefAt = async (uid: string, id: string) => (await db.doc(`users/${uid}/raceDebriefs/${id}`).get());
-  const GARBAGE = ["a/b/c", "../x", "", "2026-11-29_CE4DABBBC4", U.toUpperCase(), `{${U}}`, `users/${U}`, `${U}/`];
+  const GARBAGE = ["a/b/c", "../x", "", "2026-11-29_CE4DABBBC4", U.toUpperCase(), `{${U}}`, `users/${U}`, `${U}/`, `${U}\n`, "a".repeat(300)];
 
   describe("a solo athlete's event with a uuid id", () => {
     it("is found under its id, and its debrief is saved, read and generated under that id (edge 5)", async () => {
@@ -1027,6 +1027,40 @@ describe("permanent event ids", () => {
     });
   });
 
+  describe("a stored debrief with no event in the plan", () => {
+    const stored = (over: Record<string, unknown> = {}) => ({
+      eventKey: U, eventName: DOUBLES.name, eventDate: "2026-11-20", eventEndDate: null, status: "answered", answers: answers(),
+      answerHistory: [answers()], source: "personal", groupId: null, ...over,
+    });
+
+    it("is the event to recover from under its doc id, with its debrief read, and saving under that id keeps one doc", async () => {
+      await seedSolo("sd1", { events: [], recoveryDays: null });
+      await db.doc(`users/sd1/raceDebriefs/${U}`).set(stored());
+      expect(await view("sd1")).toMatchObject({ event: { key: U, name: DOUBLES.name, date: "2026-11-20" }, debrief: { status: "answered" } });
+      await save("sd1", { body: "hurts" }, SG, U);
+      expect((await db.collection("users/sd1/raceDebriefs").listDocuments()).map((d) => d.id)).toEqual([U]);
+    });
+
+    it("takes the doc id when the doc's eventKey field disagrees and the doc id is a valid event id", async () => {
+      await seedSolo("sd2", { events: [], recoveryDays: null });
+      await db.doc(`users/sd2/raceDebriefs/${U}`).set(stored({ eventKey: "2026-11-20_aaaaaaaaaa" }));
+      expect(await view("sd2")).toMatchObject({ event: { key: U }, debrief: { status: "answered" } });
+    });
+  });
+
+  describe("an event with a path-like id in a stored plan-history program", () => {
+    it.each(["a/b/c", "a".repeat(300)])("falls back to the legacy key for the id %j and never makes it a doc path", async (id) => {
+      await seedSolo("ph1", { lastDay: "2027-02-28", recoveryDays: null, events: [] });
+      const old = db.collection("users/ph1/programs").doc();
+      await old.set(programDoc(LAST_DAY, 7, [{ ...DOUBLES, id }], false, "archived"));
+      await db.collection("users/ph1/planHistory").add({ source: "personal", programId: old.id, mode: "update", phase: "Taper", createdAt: Timestamp.now() });
+      setNow("2026-12-02T04:00:00Z");
+      expect(await view("ph1")).toMatchObject({ event: { key: DKEY, name: DOUBLES.name } });
+      await save("ph1", {}, SG, DKEY);
+      expect((await db.collection("users/ph1/raceDebriefs").listDocuments()).map((d) => d.id)).toEqual([DKEY]);
+    });
+  });
+
   describe("an event whose id is its legacy key", () => {
     it("is keyed as the computed key, so the debrief saved before ids stays found (edge 1)", async () => {
       await seedSolo("k1", { events: [{ ...DOUBLES, id: DKEY }] });
@@ -1045,7 +1079,7 @@ describe("permanent event ids", () => {
   });
 
   describe("an event whose id is invalid or path-like", () => {
-    it.each(GARBAGE.concat([""]).map((id, i) => [id, i] as const))("falls back to the legacy key for the id %j (edge 8)", async (id, i) => {
+    it.each(GARBAGE.map((id, i) => [id, i] as const))("falls back to the legacy key for the id %j (edge 8)", async (id, i) => {
       await seedSolo(`b${i}`, { events: [{ ...DOUBLES, id }] });
       expect(await view(`b${i}`)).toMatchObject({ event: { key: DKEY } });
       await save(`b${i}`, {}, SG, DKEY);

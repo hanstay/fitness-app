@@ -325,6 +325,25 @@ describe("findAfterRaceEvent with permanent event ids", () => {
     expect(find({ roadmap: roadmapTo("2027-02-20"), events: [{ name: "City Doubles Race", date: "2027-02-20" }], history, today: "2026-12-02" })).toBeNull();
   });
 
+  it("keeps a history event with the same name as a current one when their ids differ, such as the same race in two years", () => {
+    const lastYear = withId({ name: "City Doubles Race", date: "2026-11-29" }, UUID);
+    const nextYear = withId({ name: "City Doubles Race", date: "2027-11-28" }, OTHER_UUID);
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [lastYear] }];
+    expect(find({ roadmap: roadmapTo("2027-11-28"), events: [nextYear], history, today: "2026-12-02" })).toMatchObject({ key: UUID, date: "2026-11-29" });
+  });
+
+  it("keeps a history event with the same name when only one side has a valid id and the ids differ", () => {
+    const old = withId({ name: "City Doubles Race", date: "2026-11-29" }, UUID);
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
+    expect(find({ roadmap: roadmapTo("2027-02-20"), events: [{ name: "City Doubles Race", date: "2027-02-20" }], history, today: "2026-12-02" })?.key).toBe(UUID);
+  });
+
+  it("takes the current event's dates for a debriefed candidate with the same id after a re-date (edge 3)", () => {
+    const stored = withId({ name: "City Doubles Race", date: "2026-11-29", endDate: null }, UUID);
+    const moved = withId({ name: "City Doubles Race", date: "2026-11-27" }, UUID);
+    expect(find({ events: [moved], debriefed: [stored] })).toEqual({ key: UUID, name: "City Doubles Race", date: "2026-11-27", endDate: null });
+  });
+
   it("keeps a history event whose id differs from every current event's", () => {
     const old = withId(doubles, UUID);
     const other = withId({ name: "Another Event", date: "2027-02-20" }, OTHER_UUID);

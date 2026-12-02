@@ -104,6 +104,8 @@ describe("groupEventInputSchema with permanent event ids", () => {
     ["null", null],
     ["an uppercase uuid", UUID.toUpperCase()],
     ["a braced uuid", `{${UUID}}`],
+    ["a uuid with a trailing newline", `${UUID}\n`],
+    ["a 300-character string", "a".repeat(300)],
   ])("rejects %s as the id", (_, id) => {
     expect(groupEventInputSchema.safeParse({ name: "City Doubles Race", date: "2026-12-06", id }).success).toBe(false);
   });

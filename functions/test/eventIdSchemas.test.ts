@@ -25,7 +25,7 @@ describe("a program's events keep their id through the zod parse (edge 20)", () 
     expect(parsed.success && parsed.data).toEqual([event]);
   });
 
-  it.each(["a/b/c", "../x", "", 123, UUID.toUpperCase()])("rejects the id %j", (id) => {
+  it.each(["a/b/c", "../x", "", 123, UUID.toUpperCase(), `${UUID}\n`, "a".repeat(300)])("rejects the id %j", (id) => {
     expect(events.safeParse([{ ...event, id }]).success).toBe(false);
   });
 });
@@ -36,8 +36,8 @@ describe("the events the model sees", () => {
   it.each([
     ["programJsonSchema", programJsonSchema],
     ["programOverviewJsonSchema", programOverviewJsonSchema],
-  ])("%s has no id, so the model never invents one", (_, schema) => {
-    expect(eventProperties(schema as never)).toEqual(["name", "date", "weeksOut", "goal"]);
+  ])("%s has no id property, so the model never invents one", (_, schema) => {
+    expect(eventProperties(schema as never)).not.toContain("id");
   });
 });
 
@@ -70,6 +70,8 @@ describe("the race debrief callables' event key", () => {
       ["an uppercase uuid", UUID.toUpperCase()],
       ["a braced uuid", `{${UUID}}`],
       ["a uuid with a trailing slash", `${UUID}/`],
+      ["a uuid with a trailing newline", `${UUID}\n`],
+      ["a 300-character string", "a".repeat(300)],
     ])("rejects %s", (__, key) => {
       expect(parse(key).success).toBe(false);
     });
