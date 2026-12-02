@@ -393,7 +393,7 @@
 
   document.getElementById("signOutBtn").addEventListener("click", () => signOut());
 
-  renderAfterRace(document.getElementById("afterRace")).then(() => {
+  renderAfterRace(document.getElementById("afterRace"), { read: true }).then(() => {
     if (location.hash === "#nextGoal") document.getElementById("nextGoal")?.scrollIntoView();
   });
 </script>

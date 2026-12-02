@@ -117,3 +117,12 @@ export function collectEvents(container) {
   });
   return out;
 }
+
+/** What a save writes to athlete.events when past events are kept outside the editor. */
+export function mergeEventsForSave(upcoming, keptPast) {
+  return [...upcoming, ...keptPast];
+}
+
+export function removePastEvent(past, index) {
+  return past.filter((_, i) => i !== index);
+}
