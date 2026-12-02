@@ -1171,6 +1171,7 @@ describe("permanent event ids", () => {
   });
 
   describe("a group's events", () => {
+    beforeEach(() => setNow("2026-11-30T12:00:00Z"));
     const groupView = (uid: string, timeZone: string) => call(getAfterRace, uid, { timeZone });
 
     it("give leader and members one key from the group's id, and their debriefs and the group record follow it (edge 13)", async () => {
