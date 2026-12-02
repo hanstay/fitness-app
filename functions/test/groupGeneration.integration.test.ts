@@ -627,6 +627,37 @@ describe("easy days after a group's tune-up race", () => {
     }
   });
 
+  it("rewrites an old easy-days record with no event id once the same event continues", async () => {
+    const HALF_ID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+    const fixture = FIXTURES.record_group_program as { roadmap: Array<Record<string, unknown>> };
+    const build = { ...fixture.roadmap[0], phase: "Marathon Build", startDate: "2026-08-11", endDate: "2026-11-29" };
+    await seedGroup("gid", ["a", "b"], { events: [{ name: "Half", date: "2026-09-12", id: HALF_ID }, { name: "Marathon", date: "2026-11-29" }] });
+    await seedMember("a", "a", "gid");
+    await seedMember("b", "b", "gid");
+    await db.doc("users/a/state/summary").update({ wellness: { ctl: 12, atl: 10, tsb: 2, asOf: "2026-09-14" } });
+    await db.doc("users/a/activities/race").set({ date: "2026-09-12", type: "Run", training_load: 82, duration_s: 5400 });
+    mockExtractStructuredJson.mockImplementation(async (params: { toolName: string }) =>
+      params.toolName === "record_group_program" ? { ...fixture, roadmap: [build] } : defaultFixtureResponse(params));
+    const activeShared = async () => (await db.collection("groups/gid/programs").where("status", "==", "active").get()).docs[0];
+
+    try {
+      vi.setSystemTime(new Date("2026-09-10T00:00:00Z"));
+      await runGenerateProgram("a");
+      vi.setSystemTime(PINNED_NOW);
+      await runGenerateProgram("b");
+      const written = (await activeShared()).data().easyDays;
+      expect(written.eventId).toBe(HALF_ID);
+
+      await (await activeShared()).ref.update({ "easyDays.eventId": FieldValue.delete() });
+      expect((await activeShared()).data().easyDays).not.toHaveProperty("eventId");
+      await runGenerateProgram("b");
+
+      expect((await activeShared()).data().easyDays).toEqual(written);
+    } finally {
+      vi.setSystemTime(PINNED_NOW);
+    }
+  });
+
   it.each([
     ["a full redesign", async () => {
       await db.doc("groups/gr").update({ goal: "Race a faster marathon together" });
