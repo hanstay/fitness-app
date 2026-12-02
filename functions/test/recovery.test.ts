@@ -398,7 +398,8 @@ describe("easy days after a tune-up", () => {
       const next = easyDaysWeek(entered.week, entered.easyDays, easyDaysPlan(renamed, window, "2026-10-28"), schedule);
       expect(next.easyDays?.eventName).toBe("City Half Marathon");
       expect(next.easyDays?.eventId).toBe(ID);
-      expect(sameEasyDays(entered.easyDays, { ...next.easyDays!, weekdays: entered.easyDays!.weekdays })).toBe(true);
+      expect(sameEasyDays(entered.easyDays, { ...entered.easyDays!, eventName: "Half" })).toBe(true);
+      expect(sameEasyDays(entered.easyDays, { ...next.easyDays!, weekdays: entered.easyDays!.weekdays })).toBe(false);
       expect(weekWithoutEasyDays(next.week, next.easyDays)).toEqual(coachWeek);
     });
   });
