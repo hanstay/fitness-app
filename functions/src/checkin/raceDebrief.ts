@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import type { z } from "zod";
 import {
-  AFTER_RACE_WINDOW_DAYS, AfterRaceEvent, debriefNextLine, eventKey, findAfterRaceEvent, hasDebriefAnswers,
+  AFTER_RACE_WINDOW_DAYS, AfterRaceEvent, debriefNextLine, findAfterRaceEvent, hasDebriefAnswers,
   nextEventAfter, nextGoalOpen, plannedRecovery, recoveryPhaseIndex, withRecoveryEnd, PlanSnapshot,
 } from "../lib/afterRace";
 import { afterRaceRef, debriefRef } from "../generate/afterRaceInputs";
@@ -21,6 +21,7 @@ import {
 } from "../lib/schemas";
 import { extractStructuredJson, MODEL, StructuredOutputError } from "../lib/claude";
 import { DatedEvent, lastDayOf } from "../lib/eventReconciliation";
+import { EVENT_ID, legacyEventKey } from "../lib/eventId";
 import { RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { addDays, daysBetween } from "../lib/checkinFormat";
 import { localDate, validTimeZone } from "../lib/timeZone";
@@ -140,18 +141,26 @@ async function recentPlans(db: Firestore, plan: Plan): Promise<PlanSnapshot[]> {
   return programs.filter((p) => p.exists).map((p) => ({ roadmap: p.get("roadmap") ?? [], events: p.get("events") ?? [] }));
 }
 
-async function listedDebriefs(db: Firestore, uid: string): Promise<{ docs: DocumentData[]; more: boolean }> {
+interface ListedDebrief {
+  id: string;
+  data: DocumentData;
+}
+
+async function listedDebriefs(db: Firestore, uid: string): Promise<{ docs: ListedDebrief[]; more: boolean }> {
   const snap = await db.collection(`users/${uid}/raceDebriefs`)
     .orderBy("eventDate", "desc")
     .select("eventKey", "eventName", "eventDate", "eventEndDate", "status", "answers.finishTimeMinutes")
     .limit(LISTED_DEBRIEFS + 1)
     .get();
-  return { docs: snap.docs.slice(0, LISTED_DEBRIEFS).map((d) => d.data()), more: snap.size > LISTED_DEBRIEFS };
+  return { docs: snap.docs.slice(0, LISTED_DEBRIEFS).map((d) => ({ id: d.id, data: d.data() })), more: snap.size > LISTED_DEBRIEFS };
 }
 
-const debriefEvent = (d: DocumentData): DatedEvent => ({ name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null });
+function debriefEvent({ id, data }: ListedDebrief): DatedEvent {
+  const event = { name: data.eventName, date: data.eventDate, endDate: data.eventEndDate ?? null };
+  return EVENT_ID.test(id) ? { ...event, id } : event;
+}
 
-async function findEvent(db: Firestore, plan: Plan, debriefs: DocumentData[]): Promise<AfterRaceEvent | null> {
+async function findEvent(db: Firestore, plan: Plan, debriefs: ListedDebrief[]): Promise<AfterRaceEvent | null> {
   return findAfterRaceEvent({
     roadmap: plan.roadmap,
     events: plan.events,
@@ -445,7 +454,7 @@ export const getAfterRace = onCall(async (request) => {
     } : null,
     recoveryEnd: event ? recoveryEndIn(plan.roadmap, event) : null,
     nextGoal,
-    pastDebriefs: listed.docs.filter((d) => d.status).map((d) => ({
+    pastDebriefs: listed.docs.map((d) => d.data).filter((d) => d.status).map((d) => ({
       eventKey: d.eventKey, name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null, status: d.status,
       finishTimeMinutes: d.answers?.finishTimeMinutes ?? null,
     })),
@@ -533,7 +542,7 @@ function storedEvent(event: GroupEventInput) {
 function withNewEvent(events: DatedEvent[], added: DatedEvent | null, today: string): DatedEvent[] {
   if (!added) return events;
   if ((lastDayOf(added) as string) < today) throw new HttpsError("invalid-argument", "Pick a date that's still ahead.");
-  if (events.some((e) => eventKey(e) === eventKey(added))) return events;
+  if (events.some((e) => legacyEventKey(e) === legacyEventKey(added))) return events;
   return [...events, added];
 }
 

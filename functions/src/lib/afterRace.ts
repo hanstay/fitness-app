@@ -2,9 +2,9 @@
 // from, how their answers change the length of the Recover & Reset phase,
 // and whether the next-goal card is still open. Pure, no Firebase imports;
 // the callables are in checkin/raceDebrief.ts.
-import { createHash } from "node:crypto";
 import { addDays, daysBetween, shortDate } from "./checkinFormat";
 import { DatedEvent, isPastEvent, lastDayOf } from "./eventReconciliation";
+import { eventIdOf, legacyEventKey, normalName, storedEventId } from "./eventId";
 import { RoadmapPhaseForDecision, passedEventToRecoverFrom, phaseDates } from "./programDecisions";
 import { MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, daysBeforeNextEventLeadUp } from "./recovery";
 import type { RaceDebriefAnswers } from "./schemas";
@@ -27,15 +27,10 @@ export interface NextGoal {
   at: unknown;
 }
 
-const normalName = (name: string) => name.trim().toLowerCase();
-
-export function eventKey(event: DatedEvent): string {
-  const hash = createHash("sha1").update(normalName(event.name)).digest("hex").slice(0, 10);
-  return `${event.date ?? event.endDate}_${hash}`;
-}
+export const eventKey = legacyEventKey;
 
 function asAfterRaceEvent(event: DatedEvent): AfterRaceEvent {
-  return { key: eventKey(event), name: event.name, date: (event.date ?? event.endDate) as string, endDate: event.endDate ?? null };
+  return { key: eventIdOf(event), name: event.name, date: (event.date ?? event.endDate) as string, endDate: event.endDate ?? null };
 }
 
 export function recoveryPhaseIndex(roadmap: RoadmapPhaseForDecision[] | null | undefined, lastDay: string): number {
@@ -46,6 +41,11 @@ function recoveringFrom(roadmap: RoadmapPhaseForDecision[] | null | undefined, e
   const passed = passedEventToRecoverFrom(roadmap, events, today);
   const withRecovery = events.filter((e) => isPastEvent(e, today) && recoveryPhaseIndex(roadmap, lastDayOf(e) as string) >= 0);
   return passed ? [passed, ...withRecovery] : withRecovery;
+}
+
+function sameEvent(a: DatedEvent, b: DatedEvent): boolean {
+  if (storedEventId(a) || storedEventId(b)) return eventIdOf(a) === eventIdOf(b);
+  return normalName(a.name) === normalName(b.name);
 }
 
 export interface PlanSnapshot {
@@ -67,11 +67,15 @@ export function findAfterRaceEvent(params: {
 }): AfterRaceEvent | null {
   const { roadmap, today, history = [], debriefed = [] } = params;
   const events = params.events ?? [];
-  const current = new Set(events.map((e) => normalName(e.name)));
+  const currentById = new Map<string, DatedEvent>();
+  for (const e of events) {
+    const id = storedEventId(e);
+    if (id && !currentById.has(id)) currentById.set(id, e);
+  }
   const candidates = [
     ...recoveringFrom(roadmap, events, today),
-    ...history.flatMap((h) => recoveringFrom(h.roadmap, (h.events ?? []).filter((e) => !current.has(normalName(e.name))), today)),
-    ...debriefed.filter((e) => isPastEvent(e, today)),
+    ...history.flatMap((h) => recoveringFrom(h.roadmap, (h.events ?? []).filter((e) => !events.some((c) => sameEvent(e, c))), today)),
+    ...debriefed.map((e) => currentById.get(eventIdOf(e)) ?? e).filter((e) => isPastEvent(e, today)),
   ];
   const oldest = addDays(today, -AFTER_RACE_WINDOW_DAYS);
   const latest = candidates
