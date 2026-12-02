@@ -113,9 +113,10 @@ export async function planEasyDays(
     .filter(isTuneUp)
     .reduce<PlanEvent | null>((latest, e) => (!latest || (lastDayOf(e) as string) > (lastDayOf(latest) as string) ? e : latest), null);
   if (!tuneUp) return null;
-  const event = { name: tuneUp.name, date: tuneUp.date ?? (tuneUp.endDate as string) };
-  const window = sameEasyEvent(stored, event)
-    ? windowBeforeNextEvent(stored!.window, lastDayOf(tuneUp) as string, nextEventDateFrom(events, today))
-    : easyWindow(lastDayOf(tuneUp) as string, (await recoveryAfter(db, uid, tuneUp, events, today)).days);
+  const event = { name: tuneUp.name, date: tuneUp.date ?? (tuneUp.endDate as string), id: tuneUp.id };
+  const lastDay = lastDayOf(tuneUp) as string;
+  const window = sameEasyEvent(stored, event) && stored!.window.start === addDays(lastDay, 1)
+    ? windowBeforeNextEvent(stored!.window, lastDay, nextEventDateFrom(events, today))
+    : easyWindow(lastDay, (await recoveryAfter(db, uid, tuneUp, events, today)).days);
   return easyDaysPlan(event, window, today);
 }

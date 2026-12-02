@@ -23,7 +23,7 @@ import {
   EasyDaysPlan, StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays,
 } from "../lib/easyDays";
 import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
-import { DebriefScope, afterRaceBriefFor } from "./afterRaceInputs";
+import { DebriefScope, afterRaceBriefFor, eventIdEndingOn } from "./afterRaceInputs";
 import { endedRecoveryLastDay } from "../lib/afterRace";
 import { gatherGroundingData, loadExerciseVocabulary } from "./groundingData";
 import type { PrescriptionProgram } from "../lib/trainingLog";
@@ -346,7 +346,7 @@ export async function runGenerateGroupProgram(
         const recoveredFrom = decision.mode === "full"
           ? endedRecoveryLastDay(activeGroupProgram?.roadmap, decision.fromPhaseIndex, groupToday)
           : null;
-        const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom) : null;
+        const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom, eventIdEndingOn(group.events, recoveredFrom)) : null;
         const groupContextText = buildGroupContextText(group, groupToday, easyPlan, debriefBrief);
         const memberVocabularies = Object.fromEntries(
           await Promise.all(memberUids.map(async (muid) => [muid, await loadExerciseVocabulary(db, muid, groupToday)] as const))

@@ -15,7 +15,7 @@ import { formatPastEvents, pastEvents, reconcileEvents, upcomingEvents } from ".
 import { recoveryChangeSummary, recoveryProgram } from "../lib/recovery";
 import { StoredEasyDays, easyDaysChangeSummary, easyDaysPromptText, easyDaysWeek } from "../lib/easyDays";
 import { planEasyDays, planRecovery, recoveryForDecision } from "./recoveryPlan";
-import { afterRaceBriefFor, soloScope } from "./afterRaceInputs";
+import { afterRaceBriefFor, eventIdEndingOn, soloScope } from "./afterRaceInputs";
 import { endedRecoveryLastDay } from "../lib/afterRace";
 import { mergeUpdatedWeek, normalizeWeek } from "../lib/programMerge";
 import { gatherGroundingData } from "./groundingData";
@@ -438,7 +438,7 @@ export async function runGenerateProgram(
 
     const phaseSignal = computePhaseSignal(targetEvents, wellness, today);
     const recoveredFrom = decision.mode === "full" ? endedRecoveryLastDay(activeProgram?.roadmap, decision.fromPhaseIndex, today) : null;
-    const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom) : null;
+    const debriefBrief = recoveredFrom ? await afterRaceBriefFor(db, debriefScope, recoveredFrom, eventIdEndingOn(athlete.events, recoveredFrom)) : null;
 
     // Where the athlete is in their existing plan: for "advance", the fixed
     // roadmap and the phase to program; for a redesign, where to continue from.

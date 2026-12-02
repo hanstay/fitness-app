@@ -3,6 +3,8 @@ import { addDays, shortDate, weekdayOf } from "./checkinFormat";
 import { DayMoves, moveDayName, withDaysMoved } from "./moveDay";
 import { EASY_CUE, RecoverySchedule, Week, withDaysReplaced, withEasyDays } from "./recovery";
 import type { ProgramOutput } from "./schemas";
+import { eventIdOf } from "./eventId";
+import { storedEventId } from "./eventIdFormat";
 
 export interface EasyWindow {
   start: string;
@@ -10,6 +12,7 @@ export interface EasyWindow {
 }
 
 export interface EasyDaysPlan {
+  eventId: string;
   eventName: string;
   eventDate: string;
   window: EasyWindow;
@@ -18,6 +21,7 @@ export interface EasyDaysPlan {
 }
 
 export interface StoredEasyDays {
+  eventId?: string;
   eventName: string;
   eventDate: string;
   window: EasyWindow;
@@ -35,6 +39,14 @@ export function usableEasyDays(stored: StoredEasyDays | null | undefined): Store
   return ok ? stored! : null;
 }
 
+interface EasyEvent {
+  name: string;
+  date: string;
+  id?: unknown;
+}
+
+const eventOfPlan = (plan: EasyDaysPlan): EasyEvent => ({ name: plan.eventName, date: plan.eventDate, id: plan.eventId });
+
 type EasyWeek = Week & { running?: ProgramOutput["running"] };
 
 export function easyWindow(lastDay: string, days: number): EasyWindow | null {
@@ -42,7 +54,7 @@ export function easyWindow(lastDay: string, days: number): EasyWindow | null {
 }
 
 export function easyDaysPlan(
-  event: { name: string; date: string },
+  event: EasyEvent,
   window: EasyWindow | null,
   weekStart: string
 ): EasyDaysPlan | null {
@@ -50,19 +62,22 @@ export function easyDaysPlan(
   const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)).filter((d) => d >= window.start && d <= window.end);
   if (!dates.length) return null;
   const weekdays = WEEKDAYS.filter((d) => dates.some((date) => weekdayOf(date) === d));
-  return { eventName: event.name, eventDate: event.date, window, dates, weekdays };
+  return { eventId: eventIdOf(event), eventName: event.name, eventDate: event.date, window, dates, weekdays };
 }
 
-export function sameEasyEvent(stored: StoredEasyDays | null | undefined, event: { name: string; date: string }): boolean {
+export function sameEasyEvent(stored: StoredEasyDays | null | undefined, event: EasyEvent): boolean {
   const usable = usableEasyDays(stored);
-  return !!usable && usable.eventName === event.name && usable.eventDate === event.date;
+  if (!usable) return false;
+  const id = storedEventId({ id: usable.eventId });
+  return id ? id === eventIdOf(event) : usable.eventName === event.name && usable.eventDate === event.date;
 }
 
 export function sameEasyDays(first: StoredEasyDays | null | undefined, second: StoredEasyDays | null | undefined): boolean {
   const a = usableEasyDays(first);
   const b = usableEasyDays(second);
   if (!a || !b) return !a && !b;
-  return sameEasyEvent(a, { name: b.eventName, date: b.eventDate }) && a.weekdays.join() === b.weekdays.join();
+  return (a.eventId ?? null) === (b.eventId ?? null) && a.eventName === b.eventName && a.eventDate === b.eventDate &&
+    a.window.start === b.window.start && a.window.end === b.window.end && a.weekdays.join() === b.weekdays.join();
 }
 
 export function easyDaysChangeSummary(easy: Pick<StoredEasyDays, "eventName" | "window">): string {
@@ -105,7 +120,7 @@ export function easyDaysWeek<T extends EasyWeek>(
   schedule: RecoverySchedule
 ): { week: T; easyDays: StoredEasyDays | null } {
   const stored = usableEasyDays(storedRecord);
-  const continuing = plan && sameEasyEvent(stored, { name: plan.eventName, date: plan.eventDate }) ? stored! : null;
+  const continuing = plan && sameEasyEvent(stored, eventOfPlan(plan)) ? stored! : null;
   const staying = continuing ? plan!.weekdays.filter((d) => continuing.weekdays.includes(d)) : [];
   const leaving = (stored?.weekdays ?? []).filter((d) => !staying.includes(d));
   const restored = stored ? withPacesLine(withDaysReplaced(week, daysOf(stored.replaced, leaving)), stored, null) : week;
@@ -114,6 +129,7 @@ export function easyDaysWeek<T extends EasyWeek>(
   const kept = continuing ? [...daysOf(continuing.replaced, staying).values()] : [];
   const captured = [...daysOf(restored, arriving).values()];
   const easyDays: StoredEasyDays = {
+    eventId: plan.eventId,
     eventName: plan.eventName,
     eventDate: plan.eventDate,
     window: plan.window,
