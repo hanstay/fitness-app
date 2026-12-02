@@ -10,31 +10,23 @@ import { localDate, validTimeZone } from "../lib/timeZone";
 const MAX_UPCOMING_GROUP_EVENTS = 10;
 const MAX_GROUP_EVENTS = 50;
 
-const utcToday = () => localDate(new Date(), "UTC");
-
-function eventsSchema(today: () => string) {
+export function groupEventsSchemaFor(today: string) {
   return z.array(groupEventInputSchema)
     .max(MAX_GROUP_EVENTS)
-    .refine((events) => upcomingEvents(events, today()).length <= MAX_UPCOMING_GROUP_EVENTS, {
+    .refine((events) => upcomingEvents(events, today).length <= MAX_UPCOMING_GROUP_EVENTS, {
       message: `At most ${MAX_UPCOMING_GROUP_EVENTS} upcoming events.`,
     });
 }
 
-function detailsSchema(today: () => string) {
+export function groupDetailsInputSchemaFor(today: string) {
   return z.object({
     name: z.string().trim().max(100).optional(),
     goal: z.string().trim().min(1).max(1000),
-    events: eventsSchema(today).optional(),
+    events: groupEventsSchemaFor(today).optional(),
     daysPerWeek: z.number().int().min(1).max(7),
     fixedSessions: z.array(groupFixedSessionInputSchema).max(7).optional(),
   });
 }
-
-export const groupEventsSchemaFor = (today: string) => eventsSchema(() => today);
-export const groupDetailsInputSchemaFor = (today: string) => detailsSchema(() => today);
-
-export const groupEventsSchema = eventsSchema(utcToday);
-export const groupDetailsInputSchema = detailsSchema(utcToday);
 
 export function parseGroupDetails(data: unknown, storedTimeZone: unknown) {
   const requested = (data as { timeZone?: unknown } | null | undefined)?.timeZone;
