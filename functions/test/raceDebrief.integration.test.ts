@@ -1046,6 +1046,14 @@ describe("permanent event ids", () => {
       await db.doc(`users/sd2/raceDebriefs/${U}`).set(stored({ eventKey: "2026-11-20_aaaaaaaaaa" }));
       expect(await view("sd2")).toMatchObject({ event: { key: U }, debrief: { status: "answered" } });
     });
+
+    it("lists the debrief under its doc id, the key the client matches to the event", async () => {
+      await seedSolo("sd3", { events: [], recoveryDays: null });
+      await db.doc(`users/sd3/raceDebriefs/${U}`).set(stored({ eventKey: "2026-11-20_aaaaaaaaaa" }));
+      const res = await view("sd3");
+      expect(res).toMatchObject({ event: { key: U } });
+      expect(res.pastDebriefs).toEqual([expect.objectContaining({ eventKey: U })]);
+    });
   });
 
   describe("an event with a path-like id in a stored plan-history program", () => {
