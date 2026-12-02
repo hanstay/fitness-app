@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 // @ts-expect-error: a browser module with no types
 import * as eventIds from "../../public/js/event-ids.js";
 import { legacyEventKey as nodeLegacyKey } from "../src/lib/eventId";
@@ -29,6 +29,44 @@ describe("legacyEventKey in the browser", () => {
 
   it("ignores case and surrounding spaces in the name", async () => {
     expect(await legacyEventKey({ name: " RACE ", date: "2027-01-01" })).toBe(await legacyEventKey({ name: "race", date: "2027-01-01" }));
+  });
+});
+
+describe("EVENT_ID in the browser", () => {
+  it("has the same pattern as the server", () => {
+    expect((eventIds as { EVENT_ID: RegExp }).EVENT_ID.source).toBe(EVENT_ID.source);
+    expect((eventIds as { EVENT_ID: RegExp }).EVENT_ID.flags).toBe(EVENT_ID.flags);
+  });
+});
+
+describe("without crypto.randomUUID or crypto.subtle", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const onlyRandomValues = () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: <T extends ArrayBufferView>(a: T) => real.getRandomValues(a as never) as T });
+  };
+
+  it("newEventId still makes distinct v4 uuids the server accepts", () => {
+    onlyRandomValues();
+    const a = newEventId();
+    expect(a).toMatch(UUID);
+    expect(EVENT_ID.test(a)).toBe(true);
+    expect(newEventId()).not.toBe(a);
+  });
+
+  it("withEventIds never gives a dated event a uuid in place of its legacy key", async () => {
+    onlyRandomValues();
+    const out = await withEventIds([{ name: "Harbour 10K", date: "2026-03-01" }]).catch(() => null);
+    if (out) expect(out[0].id).not.toMatch(UUID);
+  });
+
+  it("withEventIds still stamps undated events and keeps stored ids", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: <T extends ArrayBufferView>(a: T) => real.getRandomValues(a as never) as T, subtle: real.subtle });
+    const uuid = "123e4567-e89b-42d3-a456-426614174000";
+    const out = await withEventIds([{ name: "Someday", date: null }, { name: "Kept", date: null, id: uuid }]);
+    expect(out[0].id).toMatch(UUID);
+    expect(out[1].id).toBe(uuid);
   });
 });
 
@@ -121,6 +159,13 @@ describe("withEventIds", () => {
   it("does not throw on a missing or non-string name, and gives it a uuid", async () => {
     const out = await withEventIds([{ date: "2027-01-01" }, { name: 5, date: null }, { name: null, date: null }]);
     for (const e of out) expect(e.id).toMatch(UUID);
+  });
+
+  it.each([["2026-5-1"], ["not a date"], ["2026-05-01T00:00"]])("gives an event with the malformed date %j a uuid", async (date) => {
+    const [stamped] = await withEventIds([{ name: "Race", date }]);
+    expect(stamped.id).toMatch(UUID);
+    const [ended] = await withEventIds([{ name: "Race", date: null, endDate: date }]);
+    expect(ended.id).toMatch(UUID);
   });
 
   it("treats an empty date with no endDate as undated", async () => {

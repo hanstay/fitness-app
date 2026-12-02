@@ -1,6 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 // @ts-expect-error: a browser module with no types
-import { isPastEvent, splitEvents, collectEvents, shiftEndDate, keptFieldsOf, eventsForEditing } from "../../public/js/events-editor.js";
+import { isPastEvent, splitEvents, collectEvents, shiftEndDate, keptFieldsOf, eventsForEditing, eventsWithIds } from "../../public/js/events-editor.js";
 // @ts-expect-error: a browser module with no types
 import * as editorModule from "../../public/js/events-editor.js";
 import { legacyEventKey as nodeLegacyKey } from "../src/lib/eventId";
@@ -102,6 +102,15 @@ describe("collectEvents", () => {
       expect(out[0].id).toMatch(UUID);
     });
 
+    it("keeps the id it gives an id-less row across repeated saves", () => {
+      const r = row("A", "2027-01-01");
+      const first = collectEvents(container([r]));
+      const second = collectEvents(container([r]));
+      expect(first[0].id).toMatch(UUID);
+      expect(second[0].id).toBe(first[0].id);
+      expect(r.keptFields.id).toBe(first[0].id);
+    });
+
     it("does not add an id to a row without a name", () => {
       expect(collectEvents(container([row("  ", "2027-01-01")]))).toEqual([]);
     });
@@ -140,6 +149,28 @@ describe("eventsForEditing", () => {
     const { upcoming } = await eventsForEditing([{ name: "Someday Swim", date: null }], today);
     expect(upcoming[0].id).toMatch(UUID);
     expect(await eventsForEditing([], today)).toEqual({ upcoming: [], past: [] });
+  });
+});
+
+describe("when the browser cannot hash", () => {
+  const today = "2026-12-02";
+  const events = [{ name: "Harbour 10K", date: "2026-03-01" }, { name: "Spring Marathon", date: "2027-04-04" }];
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("eventsForEditing falls back to the unstamped split", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: (a: Uint8Array) => real.getRandomValues(a), randomUUID: () => real.randomUUID() });
+    expect(await eventsForEditing(events, today)).toEqual(splitEvents(events, today));
+  });
+
+  it("eventsWithIds returns the events unchanged", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    expect(await eventsWithIds(events)).toEqual(events);
+  });
+
+  it("eventsWithIds stamps when hashing works", async () => {
+    expect((await eventsWithIds(events)).map((e: { id: string }) => e.id)).toEqual(events.map((e) => nodeLegacyKey(e as never)));
   });
 });
 
