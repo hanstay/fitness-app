@@ -246,3 +246,113 @@ describe("afterRaceBrief evidence", () => {
     expect(brief.split("\n")).toHaveLength(2);
   });
 });
+
+describe("findAfterRaceEvent with permanent event ids", () => {
+  const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+  const OTHER_UUID = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+  const doubles = { name: "City Doubles Race", date: "2026-11-29" };
+  const LEGACY = eventKey(doubles);
+  const withId = <T extends object>(e: T, id: unknown) => ({ ...e, id });
+  const find = (over: Partial<Parameters<typeof findAfterRaceEvent>[0]> & { today?: string } = {}) =>
+    findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [doubles], today: "2026-11-30", ...over });
+
+  it("keys an event with no id by its legacy key, as before", () => {
+    expect(find()?.key).toBe(LEGACY);
+    expect(find()).toEqual({ key: LEGACY, name: doubles.name, date: "2026-11-29", endDate: null });
+  });
+
+  it("keys an event with a valid uuid id by that id (edge 5)", () => {
+    expect(find({ events: [withId(doubles, UUID)] })).toEqual({ key: UUID, name: doubles.name, date: "2026-11-29", endDate: null });
+  });
+
+  it("keeps a legacy-key id equal to the computed key (edge 1)", () => {
+    expect(find({ events: [withId(doubles, LEGACY)] })?.key).toBe(LEGACY);
+  });
+
+  it("keeps the id when the event is renamed, with the new name shown (edge 2)", () => {
+    const renamed = withId({ name: "City Doubles Race Final", date: "2026-11-29" }, LEGACY);
+    expect(find({ events: [renamed] })).toMatchObject({ key: LEGACY, name: "City Doubles Race Final" });
+    expect(find({ events: [withId({ name: "City Doubles Race Final", date: "2026-11-29" }, UUID)] })).toMatchObject({ key: UUID });
+  });
+
+  it("keeps the id when the event is re-dated within the past (edge 3)", () => {
+    const moved = withId({ name: "City Doubles Race", date: "2026-11-27" }, LEGACY);
+    expect(find({ events: [moved] })).toMatchObject({ key: LEGACY, date: "2026-11-27" });
+  });
+
+  it.each([
+    ["a path", "a/b/c"],
+    ["a parent path", "../x"],
+    ["an empty string", ""],
+    ["a number", 123],
+    ["an uppercase uuid", "3F2B8C1E-5D4A-4E7B-9A60-1C2D3E4F5A6B"],
+  ])("falls back to the legacy key for an id that is %s (edge 8)", (_, id) => {
+    expect(find({ events: [withId(doubles, id)] })?.key).toBe(LEGACY);
+  });
+
+  it("finds a debriefed event by the id its debrief was saved under, though its name and date differ", () => {
+    const stored = withId({ name: "City Doubles Race", date: "2026-11-20", endDate: null }, UUID);
+    expect(find({ roadmap: roadmapTo("2027-02-28"), events: [], debriefed: [stored] })).toMatchObject({ key: UUID, name: "City Doubles Race", date: "2026-11-20" });
+  });
+
+  it("finds a debriefed event with no id by its legacy key, as before", () => {
+    const stored = { name: "City Doubles Race", date: "2026-11-20", endDate: null };
+    expect(find({ roadmap: roadmapTo("2027-02-28"), events: [], debriefed: [stored] })?.key).toBe(eventKey(stored));
+  });
+
+  it("does not offer a debriefed event whose id belongs to a current event that moved into the future (edge 4)", () => {
+    const stored = withId({ name: "City Doubles Race", date: "2026-11-29", endDate: null }, UUID);
+    const moved = withId({ name: "City Doubles Race", date: "2026-12-20" }, UUID);
+    expect(find({ roadmap: roadmapTo("2026-12-20"), events: [moved], debriefed: [stored] })).toBeNull();
+  });
+
+  it("drops a history event whose id belongs to a renamed current event (edge 19)", () => {
+    const old = { name: "City Doubles Race", date: "2026-11-29" };
+    const renamedAhead = withId({ name: "City Doubles Race Final", date: "2027-02-20" }, eventKey(old));
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
+    expect(find({ roadmap: roadmapTo("2027-02-20"), events: [renamedAhead], history, today: "2026-12-02" })).toBeNull();
+  });
+
+  it("drops a history event whose id equals a current event's uuid", () => {
+    const old = withId({ name: "City Doubles Race", date: "2026-11-29" }, UUID);
+    const renamedAhead = withId({ name: "City Doubles Race Final", date: "2027-02-20" }, UUID);
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
+    expect(find({ roadmap: roadmapTo("2027-02-20"), events: [renamedAhead], history, today: "2026-12-02" })).toBeNull();
+  });
+
+  it("still drops a history event with the same name as a current one and no ids, as before", () => {
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [doubles] }];
+    expect(find({ roadmap: roadmapTo("2027-02-20"), events: [{ name: "City Doubles Race", date: "2027-02-20" }], history, today: "2026-12-02" })).toBeNull();
+  });
+
+  it("keeps a history event whose id differs from every current event's", () => {
+    const old = withId(doubles, UUID);
+    const other = withId({ name: "Another Event", date: "2027-02-20" }, OTHER_UUID);
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
+    expect(find({ roadmap: roadmapTo("2027-02-20"), events: [other], history, today: "2026-12-02" })).toMatchObject({ key: UUID });
+  });
+
+  it("keys a history event by its id", () => {
+    const old = withId(doubles, UUID);
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [old] }];
+    expect(find({ roadmap: roadmapTo("2027-02-28"), events: [], history, today: "2026-12-02" })?.key).toBe(UUID);
+  });
+
+  it("takes the first of two events with the same name and date, with or without ids (edge 7)", () => {
+    expect(find({ events: [doubles, { ...doubles }] })?.key).toBe(LEGACY);
+    expect(find({ events: [withId(doubles, UUID), withId(doubles, OTHER_UUID)] })?.key).toBe(UUID);
+    expect(find({ events: [withId(doubles, OTHER_UUID), withId(doubles, UUID)] })?.key).toBe(OTHER_UUID);
+  });
+
+  it("gives nothing for an undated event with a uuid, and leaves a dated event beside it alone (edge 6)", () => {
+    const undated = withId({ name: "Open Date Trail", date: null }, UUID);
+    expect(find({ events: [undated] })).toBeNull();
+    expect(find({ events: [undated, doubles] })?.key).toBe(LEGACY);
+  });
+});
+
+describe("eventKey with permanent event ids", () => {
+  it("stays the legacy key for an event with no id", () => {
+    expect(eventKey({ name: "City Doubles Race", date: "2026-11-29" })).toBe("2026-11-29_ce4dabbbc4");
+  });
+});

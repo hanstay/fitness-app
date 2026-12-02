@@ -77,3 +77,43 @@ describe("groupDetailsInputSchema events caps", () => {
     expect(groupDetailsInputSchema.safeParse(details(events)).success).toBe(accepted);
   });
 });
+
+describe("groupEventInputSchema with permanent event ids", () => {
+  const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+  const LEGACY = "2026-12-06_ce4dabbbc4";
+
+  it.each([
+    ["a uuid id", UUID],
+    ["a legacy-key id", LEGACY],
+  ])("keeps %s through the parse instead of stripping it", (_, id) => {
+    const parsed = groupEventInputSchema.safeParse({ name: "City Doubles Race", date: "2026-12-06", id });
+    expect(parsed.success && parsed.data).toMatchObject({ name: "City Doubles Race", date: "2026-12-06", id });
+  });
+
+  it("accepts an event with no id and adds none", () => {
+    const parsed = groupEventInputSchema.safeParse({ name: "City Doubles Race", date: "2026-12-06" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).not.toHaveProperty("id");
+  });
+
+  it.each([
+    ["a path", "a/b/c"],
+    ["a parent path", "../x"],
+    ["an empty string", ""],
+    ["a number", 123],
+    ["null", null],
+    ["an uppercase uuid", UUID.toUpperCase()],
+    ["a braced uuid", `{${UUID}}`],
+  ])("rejects %s as the id", (_, id) => {
+    expect(groupEventInputSchema.safeParse({ name: "City Doubles Race", date: "2026-12-06", id }).success).toBe(false);
+  });
+
+  it("keeps ids on every event of a group's details", () => {
+    const events = [
+      { name: "City Doubles Race", date: "2027-01-10", id: UUID },
+      { name: "Alex's Birthday Run", date: "2027-02-10" },
+    ];
+    const parsed = groupDetailsInputSchema.safeParse({ goal: "Train together", daysPerWeek: 4, events });
+    expect(parsed.success && parsed.data.events).toEqual(events);
+  });
+});
