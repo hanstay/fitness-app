@@ -116,6 +116,7 @@
   import { db, functions } from "./js/firebase-init.js";
   import { requireOnboarded } from "./js/auth-guard.js";
   import { renderEventsEditor, collectEvents, splitEvents } from "./js/events-editor.js";
+  import { withEventIds } from "./js/event-ids.js";
   import { loadAfterRace, showPastResults } from "./js/after-race.js";
   import { renderCommitmentsEditor, collectCommitments } from "./js/commitments-editor.js";
 
@@ -223,13 +224,14 @@
     }).catch((err) => showError(`Couldn't create group: ${err.message || err}`));
   });
 
-  document.getElementById("editDetailsBtn").addEventListener("click", () => {
+  document.getElementById("editDetailsBtn").addEventListener("click", async () => {
     clearMessages();
+    const events = await withEventIds(currentGroup?.events || []);
     document.getElementById("editGroupName").value = currentGroup?.name || "";
     document.getElementById("editGroupGoal").value = currentGroup?.goal || "";
     document.getElementById("editGroupDaysPerWeek").value = currentGroup?.daysPerWeek || "";
     const eventsEditor = document.getElementById("editGroupEventsEditor");
-    renderEventsEditor(eventsEditor, currentGroup?.events || []);
+    renderEventsEditor(eventsEditor, events);
     loadAfterRace()
       .then((view) => showPastResults(eventsEditor, view.pastDebriefs))
       .catch((err) => console.error("[groups] couldn't load past results", err));

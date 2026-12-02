@@ -3,6 +3,8 @@
 // generateProgram prompt and program.html read from athlete.events. Kept
 // framework-free (plain DOM) to match the rest of the app.
 
+import { newEventId, storedEventId, withEventIds } from "./event-ids.js";
+
 export function localToday(now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -20,7 +22,7 @@ export function splitEvents(events, today = localToday()) {
 
 export const PAST_EVENT_TAG = `<span class="pill past">Past event</span>`;
 
-const KEPT_FIELDS = ["endDate", "finishTimeMinutes"];
+const KEPT_FIELDS = ["id", "endDate", "finishTimeMinutes"];
 const DAY_MS = 86400000;
 const dayNumber = (isoDate) => Date.parse(`${isoDate}T00:00:00Z`) / DAY_MS;
 
@@ -30,10 +32,18 @@ export function shiftEndDate(endDate, fromDate, toDate) {
   return Number.isFinite(shifted) ? new Date(shifted * DAY_MS).toISOString().slice(0, 10) : null;
 }
 
+export function keptFieldsOf(event) {
+  return Object.fromEntries(KEPT_FIELDS.filter((f) => event[f] != null).map((f) => [f, event[f]]));
+}
+
+export async function eventsForEditing(events, today = localToday()) {
+  return splitEvents(await withEventIds(events), today);
+}
+
 function eventRow(event = {}) {
   const row = document.createElement("div");
   row.className = "event-row";
-  row.keptFields = Object.fromEntries(KEPT_FIELDS.filter((f) => event[f] != null).map((f) => [f, event[f]]));
+  row.keptFields = keptFieldsOf(event);
 
   const nameInput = document.createElement("input");
   nameInput.className = "input event-name";
@@ -111,9 +121,11 @@ export function collectEvents(container) {
   container.querySelectorAll(".event-row").forEach((row) => {
     const name = row.querySelector(".event-name").value.trim().slice(0, 120);
     const date = row.querySelector(".event-date").value || null; // YYYY-MM-DD
+    if (!name) return;
+    row.keptFields.id = storedEventId(row.keptFields) ?? newEventId();
     const { endDate, ...kept } = row.keptFields;
     const endStillFits = endDate && (!date || endDate >= date);
-    if (name) out.push({ name, date, ...kept, ...(endStillFits ? { endDate } : {}) });
+    out.push({ name, date, ...kept, ...(endStillFits ? { endDate } : {}) });
   });
   return out;
 }
