@@ -6,7 +6,7 @@ import { requireOnboarded } from "./auth-guard.js";
 import { bindMessages } from "./ui-messages.js";
 import { loadAfterRace, timeZone } from "./after-race.js";
 import {
-  OUTCOMES, BODY, NEXT, eventDates, datesWithYear, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, basedOnLine, debriefSaveFailure, debriefWriteFailure, failureMessage,
+  OUTCOMES, BODY, NEXT, eventDates, datesWithYear, formatFinishTime, debriefFields, debriefAnswers, debriefSections, debriefPageState, debriefLinks, basedOnLine, debriefSaveFailure, debriefWriteFailure, failureMessage,
 } from "./after-race-view.js";
 
 const session = await requireOnboarded();
@@ -22,7 +22,9 @@ const GENERATE_TIMEOUT_MS = 130000;
 const choices = (name, options, picked) => options.map((o) =>
   `<label><input type="radio" name="${name}" value="${o.value}"${o.value === picked ? " checked" : ""}><span>${esc(o.label)}</span></label>`).join("");
 
-const goToday = `<div class="btn-row"><a class="btn secondary grow" href="dashboard.html">Go to Today</a></div>`;
+const linksHtml = (state) => `<div class="btn-row">${debriefLinks(state).map((l) =>
+  `<a class="btn secondary grow" href="${esc(l.href)}">${esc(l.label)}</a>`).join("")}</div>`;
+const goToday = linksHtml(null);
 
 function renderNone() {
   sub.textContent = "Nothing to debrief";
@@ -170,7 +172,7 @@ async function renderRead({ event, past }, failures = 0) {
     </section>
     ${basedOnLine(data.basedOn) ? `<p class="muted small">${esc(basedOnLine(data.basedOn))}</p>` : ""}
     ${past ? "" : `<a class="skip-link" href="debrief.html?edit=1">Change your answers</a>`}
-    ${goToday}`;
+    ${linksHtml({ past })}`;
   } catch (err) {
     console.error("[debrief] couldn't write the debrief", err);
     const failure = debriefWriteFailure(failures + 1);

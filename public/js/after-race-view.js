@@ -224,6 +224,13 @@ export function debriefPageState(view, requestedKey, { edit = false } = {}) {
   return { mode: "form", event, answers: null };
 }
 
+const TODAY_LINK = { label: "Go to Today", href: "dashboard.html" };
+
+/** The links under a debrief: a past one, opened from Profile, also leads back there. */
+export function debriefLinks(state) {
+  return state?.past ? [{ label: "Back to past events", href: "profile.html#pastEvents" }, TODAY_LINK] : [TODAY_LINK];
+}
+
 const nameKey = (name) => String(name ?? "").trim().toLowerCase();
 
 /** An event's answered debrief from getAfterRace's pastDebriefs, matched by name and date. */
