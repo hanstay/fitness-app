@@ -5,6 +5,7 @@ import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { createGroup } from "../src/generate/createGroup";
 import { updateGroup } from "../src/generate/updateGroup";
 import { legacyEventKey } from "../src/lib/eventId";
+import { UUID_SHAPE } from "./helpers/uuid";
 
 const db = getTestDb();
 
@@ -15,7 +16,6 @@ const call = <T = Record<string, any>>(fn: unknown, uid: string, data: unknown) 
 const UUID_A = "11111111-1111-4111-8111-111111111111";
 const UUID_B = "22222222-2222-4222-8222-222222222222";
 const UUID_CLIENT = "33333333-3333-4333-8333-333333333333";
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const A = { name: "Half A", date: "2030-01-10" };
 const B = { name: "Half B", date: "2030-02-14" };
 const details = (events: object[]) => ({ goal: "Train together", daysPerWeek: 4, events });
@@ -135,6 +135,15 @@ describe("updateGroup event ids", () => {
     const events = await storedEvents("g1");
     expect(events[0].id).toBe(legacyEventKey(A));
     expect(events[1].id).toMatch(UUID_SHAPE);
+  });
+
+  it("lets a later event keep a held id when an earlier event claims a stale one", async () => {
+    await seedGroup([{ ...A, id: UUID_A }]);
+    await call(updateGroup, "lead", details([{ ...A, id: UUID_CLIENT }, { ...B, id: UUID_A }]));
+    const events = await storedEvents("g1");
+    expect(events[0].id).toMatch(UUID_SHAPE);
+    expect(events[0].id).not.toBe(UUID_A);
+    expect(events[1].id).toBe(UUID_A);
   });
 
   it("gives no two events the same id when the client repeats one", async () => {

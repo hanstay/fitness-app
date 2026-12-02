@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { assignEventIds, eventDocId, eventIdOf, legacyEventKey } from "../src/lib/eventId";
 import { EVENT_ID } from "../src/lib/eventIdFormat";
+import { isUuid } from "./helpers/uuid";
 
 const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
 const race = { name: "City Doubles Race", date: "2026-11-29" };
@@ -124,7 +125,6 @@ describe("assignEventIds", () => {
   const B = { name: "Half B", date: "2030-02-14" };
   const keyA = legacyEventKey(A);
   const keyB = legacyEventKey(B);
-  const isUuid = (id: unknown) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
   const ids = (events: { id?: string }[]) => events.map((e) => e.id);
 
   it("keeps an incoming id that is a previous event's stored id", () => {
@@ -218,6 +218,24 @@ describe("assignEventIds", () => {
     expect(ids(result).every(isUuid)).toBe(true);
   });
 
+  it("lets a later event claim an id before an earlier unknown id is replaced", () => {
+    const result = assignEventIds([{ ...A, id: UUID_CLIENT }, { ...B, id: UUID_A }], [{ ...A, id: UUID_A }]);
+    expect(isUuid(result[0].id)).toBe(true);
+    expect(result[0].id).not.toBe(UUID_A);
+    expect(result[1].id).toBe(UUID_A);
+  });
+
+  it("lets a later event keep a held id ahead of an earlier stripped event with the same legacy key", () => {
+    const result = assignEventIds([{ ...B, id: UUID_A }, A], [{ ...A, id: UUID_A }]);
+    expect(result[0].id).toBe(UUID_A);
+    expect(isUuid(result[1].id)).toBe(true);
+    expect(result[1].id).not.toBe(UUID_A);
+  });
+
+  it("restores a previous event's stored uuid when the client sent that event's legacy key", () => {
+    expect(ids(assignEventIds([{ ...A, id: keyA }], [{ ...A, id: UUID_A }]))).toEqual([UUID_A]);
+  });
+
   describe("an id that is not a valid event id", () => {
     it.each([
       ["a path", "a/b"],
@@ -285,8 +303,8 @@ describe("assignEventIds", () => {
       expect(result[1].id).not.toBe(UUID_A);
     });
 
-    it("does not let an explicit id claimed later be taken by an earlier stripped event", () => {
-      const result = assignEventIds([A, { ...A, id: UUID_B }], [{ ...A, id: UUID_A }, { ...A, id: UUID_B }]);
+    it("resolves explicit ids across the whole array before restoring stripped events", () => {
+      const result = assignEventIds([A, { ...A, id: UUID_B }], [{ ...A, id: UUID_B }, { ...A, id: UUID_A }]);
       expect(ids(result)).toEqual([UUID_A, UUID_B]);
     });
   });

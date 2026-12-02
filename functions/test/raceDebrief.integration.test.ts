@@ -10,6 +10,7 @@ import { phaseDates } from "../src/lib/programDecisions";
 import { addDays } from "../src/lib/checkinFormat";
 import { planRecovery } from "../src/generate/recoveryPlan";
 import { soloScope } from "../src/generate/afterRaceInputs";
+import { UUID_SHAPE } from "./helpers/uuid";
 
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
 const mockAnthropicCreate = vi.hoisted(() => vi.fn());
@@ -789,18 +790,17 @@ describe("setNextGoal for a solo athlete", () => {
 });
 
 describe("setNextGoal event ids", () => {
-  const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const UUID_OLD = "11111111-1111-4111-8111-111111111111";
   const UUID_CLIENT = "33333333-3333-4333-8333-333333333333";
   const NEXT = { name: "Half B", date: "2027-03-01" };
   const soloEvents = async (uid: string) => (await db.doc(`users/${uid}`).get()).get("athlete.events") as Array<{ id?: string; name: string }>;
   const groupEvents = async () => (await db.doc("groups/g1").get()).get("events") as Array<{ id?: string; name: string }>;
 
-  it("gives the added solo event a uuid and leaves the others as they were", async () => {
+  it("gives the added solo event a uuid and stamps existing events with their legacy key", async () => {
     await seedSolo("i1");
     await call(setNextGoal, "i1", { eventKey: KEY, timeZone: SG, choice: "event", event: NEXT });
     const events = await soloEvents("i1");
-    expect(events[0]).toEqual(RACE);
+    expect(events[0]).toEqual({ ...RACE, id: KEY });
     expect(events[1]).toMatchObject({ name: NEXT.name, id: expect.stringMatching(UUID_SHAPE) });
   });
 
@@ -816,16 +816,11 @@ describe("setNextGoal event ids", () => {
     await seedSolo("i3");
     await call(setNextGoal, "i3", { eventKey: KEY, timeZone: SG, choice: "event", event: NEXT });
     const first = (await soloEvents("i3"))[1].id;
+    expect(first).toMatch(UUID_SHAPE);
     await call(setNextGoal, "i3", { eventKey: KEY, timeZone: SG, choice: "event", event: NEXT });
     const events = await soloEvents("i3");
     expect(events).toHaveLength(2);
     expect(events[1].id).toBe(first);
-  });
-
-  it("treats an existing event that carries a uuid as the same event by name and date", async () => {
-    await seedSolo("i4", { events: [RACE, { ...NEXT, id: UUID_OLD }] });
-    await call(setNextGoal, "i4", { eventKey: KEY, timeZone: SG, choice: "event", event: NEXT });
-    expect(await soloEvents("i4")).toEqual([RACE, { ...NEXT, id: UUID_OLD }]);
   });
 
   it("gives two events added at once different uuids", async () => {
@@ -839,23 +834,33 @@ describe("setNextGoal event ids", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  it("gives the added group event a uuid and leaves the stored events as they were", async () => {
-    setNow("2026-11-30T12:00:00Z");
-    await seedGroup();
-    await db.doc("groups/g1").update({ events: [{ ...RACE, id: KEY }] });
-    await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: { ...NEXT, id: UUID_CLIENT } });
-    const events = await groupEvents();
-    expect(events[0]).toEqual({ ...RACE, id: KEY });
-    expect(events[1].id).toMatch(UUID_SHAPE);
-    expect(events[1].id).not.toBe(UUID_CLIENT);
-  });
+  describe("for a group", () => {
+    beforeEach(() => setNow("2026-11-30T12:00:00Z"));
 
-  it("does not add a group event that matches an existing one by name and date", async () => {
-    setNow("2026-11-30T12:00:00Z");
-    await seedGroup();
-    await db.doc("groups/g1").update({ events: [{ ...RACE, id: KEY }, { ...NEXT, id: UUID_OLD }] });
-    await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: NEXT });
-    expect(await groupEvents()).toEqual([{ ...RACE, id: KEY }, { ...NEXT, id: UUID_OLD }]);
+    it("gives the added event a uuid and keeps the stored ids", async () => {
+      await seedGroup();
+      await db.doc("groups/g1").update({ events: [{ ...RACE, id: KEY }] });
+      await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: { ...NEXT, id: UUID_CLIENT } });
+      const events = await groupEvents();
+      expect(events[0]).toEqual({ ...RACE, id: KEY });
+      expect(events[1].id).toMatch(UUID_SHAPE);
+      expect(events[1].id).not.toBe(UUID_CLIENT);
+    });
+
+    it("stamps stored events that have no id with their legacy key", async () => {
+      await seedGroup();
+      await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: NEXT });
+      const events = await groupEvents();
+      expect(events[0]).toEqual({ ...RACE, id: KEY });
+      expect(events[1].id).toMatch(UUID_SHAPE);
+    });
+
+    it("does not add an event that matches an existing one by name and date", async () => {
+      await seedGroup();
+      await db.doc("groups/g1").update({ events: [{ ...RACE, id: KEY }, { ...NEXT, id: UUID_OLD }] });
+      await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event: NEXT });
+      expect(await groupEvents()).toEqual([{ ...RACE, id: KEY }, { ...NEXT, id: UUID_OLD }]);
+    });
   });
 });
 
