@@ -109,3 +109,53 @@ describe("past events", () => {
     expect(isPastEvent(stageRace, "2026-11-23")).toBe(true);
   });
 });
+
+describe("reconcileEvents with permanent event ids", () => {
+  const today = new Date("2026-08-24T00:00:00Z");
+  const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+  const llmEvents = [{ name: "City Doubles Race", date: "2026-11-29", weeksOut: "~42 weeks", goal: "Complete doubles race with strong running splits." }];
+
+  it("carries a stated event's uuid id onto the program event (edge 20)", () => {
+    const stated = [{ name: "City Doubles Race", date: "2026-11-29", id: UUID }];
+    expect(reconcileEvents(llmEvents, stated, today)[0]).toMatchObject({ name: "City Doubles Race", id: UUID, goal: llmEvents[0].goal });
+  });
+
+  it("carries a legacy-key id", () => {
+    const stated = [{ name: "City Doubles Race", date: "2026-11-29", id: "2026-11-29_ce4dabbbc4" }];
+    expect(reconcileEvents(llmEvents, stated, today)[0]).toMatchObject({ id: "2026-11-29_ce4dabbbc4" });
+  });
+
+  it("keeps each id on its own event when the model's goal text is matched by name", () => {
+    const other = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+    const stated = [
+      { name: "30km Birthday Run", date: "2026-12-30", id: other },
+      { name: "City Doubles Race", date: "2026-11-29", id: UUID },
+    ];
+    const result = reconcileEvents(llmEvents, stated, today);
+    expect(result.map((e) => [e.name, (e as { id?: string }).id])).toEqual([["30km Birthday Run", other], ["City Doubles Race", UUID]]);
+  });
+
+  it("leaves id off an event stated without one, so today's data is unchanged", () => {
+    const [event] = reconcileEvents(llmEvents, [{ name: "City Doubles Race", date: "2026-11-29" }], today);
+    expect(event).not.toHaveProperty("id");
+    expect(event).toEqual({ name: "City Doubles Race", date: "2026-11-29", weeksOut: "~14 weeks", goal: llmEvents[0].goal });
+  });
+
+  it("does not carry an id that is not a valid event id", () => {
+    const stated = [{ name: "City Doubles Race", date: "2026-11-29", id: "a/b/c" }];
+    expect(reconcileEvents(llmEvents, stated, today)[0]).not.toHaveProperty("id");
+  });
+
+  it("strips an id the model put on its own events when nothing is stated", () => {
+    const modelEvents = [{ ...llmEvents[0], id: UUID }];
+    const [event] = reconcileEvents(modelEvents, [], today);
+    expect(event).not.toHaveProperty("id");
+    expect(event).toMatchObject({ name: "City Doubles Race" });
+  });
+
+  it("does not take an id from the model's event matched by name", () => {
+    const modelEvents = [{ ...llmEvents[0], id: UUID }];
+    const [event] = reconcileEvents(modelEvents, [{ name: "City Doubles Race", date: "2026-11-29" }], today);
+    expect(event).not.toHaveProperty("id");
+  });
+});

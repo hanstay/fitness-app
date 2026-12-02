@@ -5,9 +5,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { getAfterRace, saveRaceDebrief, generateRaceDebrief, setNextGoal } from "../src/checkin/raceDebrief";
-import { eventKey } from "../src/lib/afterRace";
+import { legacyEventKey } from "../src/lib/eventId";
 import { phaseDates } from "../src/lib/programDecisions";
 import { addDays } from "../src/lib/checkinFormat";
+import { planRecovery } from "../src/generate/recoveryPlan";
+import { soloScope } from "../src/generate/afterRaceInputs";
 
 const mockExtractStructuredJson = vi.hoisted(() => vi.fn());
 const mockAnthropicCreate = vi.hoisted(() => vi.fn());
@@ -34,7 +36,7 @@ const SG = "Asia/Singapore";
 const KIRITIMATI = "Pacific/Kiritimati";
 const PAGO = "Pacific/Pago_Pago";
 const RACE = { name: "City Half", date: "2026-11-29" };
-const KEY = eventKey(RACE);
+const KEY = legacyEventKey(RACE);
 const LAST_DAY = "2026-11-29";
 const MAX_FINISH_TIME_MINUTES = 7 * 24 * 60;
 
@@ -207,7 +209,7 @@ describe("getAfterRace", () => {
     setNow("2026-12-07T04:00:00Z");
     expect((await call(getAfterRace, "s5", { timeZone: SG })).banner).toBeNull();
     setNow("2026-12-08T04:00:00Z");
-    expect(await call(getAfterRace, "s5", { timeZone: SG })).toMatchObject({ event: { key: eventKey(ultra), date: "2026-12-05", endDate: "2026-12-07" }, banner: { kind: "howDidItGo" } });
+    expect(await call(getAfterRace, "s5", { timeZone: SG })).toMatchObject({ event: { key: legacyEventKey(ultra), date: "2026-12-05", endDate: "2026-12-07" }, banner: { kind: "howDidItGo" } });
     await db.doc("users/s5/activities/a1").set({ date: "2026-12-06", type: "Run", name: "Day two", duration_s: 20000 });
     expect((await call(getAfterRace, "s5", { timeZone: SG })).banner).toMatchObject({ kind: "done" });
   });
@@ -942,5 +944,355 @@ describe("a group's race debrief", () => {
     for (const uid of ["lead", "mem", "mem2"]) {
       expect((await viewOf(uid, PAGO)).nextGoal).toMatchObject({ show: false, waiting: false });
     }
+  });
+});
+
+describe("permanent event ids", () => {
+  const U = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+  const U2 = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
+  const DOUBLES = { name: "City Doubles Race", date: "2026-11-29" };
+  const DKEY = legacyEventKey(DOUBLES);
+  const view = (uid: string, timeZone = SG) => call(getAfterRace, uid, { timeZone });
+  const seedGroupWith = async (events: object[]) => {
+    const program = await seedGroup();
+    await db.doc("groups/g1").update({ events });
+    return program;
+  };
+  const debriefAt = async (uid: string, id: string) => (await db.doc(`users/${uid}/raceDebriefs/${id}`).get());
+  const GARBAGE = ["a/b/c", "../x", "", "2026-11-29_CE4DABBBC4", U.toUpperCase(), `{${U}}`, `users/${U}`, `${U}/`, `${U}\n`, "a".repeat(300)];
+
+  describe("a solo athlete's event with a uuid id", () => {
+    it("is found under its id, and its debrief is saved, read and generated under that id (edge 5)", async () => {
+      await seedSolo("i1", { events: [{ ...DOUBLES, id: U }] });
+      expect(await view("i1")).toMatchObject({ event: { key: U, name: DOUBLES.name, date: DOUBLES.date }, banner: { kind: "howDidItGo" }, debrief: null });
+
+      await save("i1", { body: "hurts" }, SG, U);
+      expect((await debriefAt("i1", U)).data()).toMatchObject({ eventKey: U, eventName: DOUBLES.name, eventDate: DOUBLES.date, status: "answered", answers: answers({ body: "hurts" }) });
+      expect((await debriefAt("i1", DKEY)).exists).toBe(false);
+
+      await call(generateRaceDebrief, "i1", { eventKey: U, timeZone: SG });
+      expect(mockExtractStructuredJson).toHaveBeenCalledTimes(1);
+      expect(await view("i1")).toMatchObject({
+        event: { key: U }, debrief: { status: "answered", sections: { result: modelOutput.result } },
+        pastDebriefs: [expect.objectContaining({ eventKey: U, name: DOUBLES.name, status: "answered" })],
+      });
+    });
+
+    it("moves the recovery phase by the answers saved under its id", async () => {
+      const program = await seedSolo("i1b", { events: [{ ...DOUBLES, id: U }] });
+      await save("i1b", { body: "hurts" }, SG, U);
+      expect(await recoveryEnd(program)).toBe("2026-12-09");
+    });
+
+    it("keeps its debrief when it is renamed, and shows the new name on the event (edge 2)", async () => {
+      await seedSolo("i2", { events: [{ ...DOUBLES, id: U }] });
+      await save("i2", {}, SG, U);
+      await db.doc("users/i2").update({ "athlete.events": [{ name: "City Doubles Race Final", date: DOUBLES.date, id: U }] });
+      expect(await view("i2")).toMatchObject({ event: { key: U, name: "City Doubles Race Final" }, debrief: { status: "answered" } });
+      await save("i2", { body: "hurts" }, SG, U);
+      expect((await db.collection("users/i2/raceDebriefs").get()).size).toBe(1);
+    });
+
+    it("keeps its debrief when it is re-dated within the past, and leaves the stored date alone (edge 3)", async () => {
+      await seedSolo("i3", { events: [{ ...DOUBLES, id: U }] });
+      await save("i3", {}, SG, U);
+      await db.doc("users/i3").update({ "athlete.events": [{ name: DOUBLES.name, date: "2026-11-27", id: U }] });
+      expect(await view("i3")).toMatchObject({ event: { key: U, date: "2026-11-27" }, debrief: { status: "answered" } });
+      expect((await debriefAt("i3", U)).get("eventDate")).toBe(DOUBLES.date);
+    });
+
+    it("does not surface a debriefed event that moved into the future as the event to recover from (edge 4)", async () => {
+      await seedSolo("i4", { events: [{ ...DOUBLES, id: U }] });
+      await save("i4", {}, SG, U);
+      await db.doc("users/i4").update({ "athlete.events": [{ name: DOUBLES.name, date: "2026-12-20", id: U }] });
+      expect(await view("i4")).toMatchObject({ event: null, banner: null });
+      expect((await debriefAt("i4", U)).get("status")).toBe("answered");
+    });
+
+    it("does not read a debrief saved under the legacy key for the same name and date", async () => {
+      await seedSolo("i5", { events: [{ ...DOUBLES, id: U }] });
+      await db.doc(`users/i5/raceDebriefs/${DKEY}`).set({
+        eventKey: DKEY, eventName: DOUBLES.name, eventDate: DOUBLES.date, eventEndDate: null, status: "answered", answers: answers(),
+        answerHistory: [answers()], source: "personal", groupId: null,
+      });
+      const res = await view("i5");
+      expect(res).toMatchObject({ event: { key: U }, debrief: null });
+      expect(res.pastDebriefs).toEqual([expect.objectContaining({ eventKey: DKEY })]);
+    });
+
+    it("rejects a uuid that no event or debrief holds", async () => {
+      await seedSolo("i5b", { events: [{ ...DOUBLES, id: U }] });
+      await expect(save("i5b", {}, SG, U2)).rejects.toMatchObject({ code: "failed-precondition" });
+      await expect(call(generateRaceDebrief, "i5b", { eventKey: U2, timeZone: SG })).rejects.toMatchObject({ code: "failed-precondition" });
+    });
+  });
+
+  describe("a stored debrief with no event in the plan", () => {
+    const stored = (over: Record<string, unknown> = {}) => ({
+      eventKey: U, eventName: DOUBLES.name, eventDate: "2026-11-20", eventEndDate: null, status: "answered", answers: answers(),
+      answerHistory: [answers()], source: "personal", groupId: null, ...over,
+    });
+
+    it("is the event to recover from under its doc id, with its debrief read, and saving under that id keeps one doc", async () => {
+      await seedSolo("sd1", { events: [], recoveryDays: null });
+      await db.doc(`users/sd1/raceDebriefs/${U}`).set(stored());
+      expect(await view("sd1")).toMatchObject({ event: { key: U, name: DOUBLES.name, date: "2026-11-20" }, debrief: { status: "answered" } });
+      await save("sd1", { body: "hurts" }, SG, U);
+      expect((await db.collection("users/sd1/raceDebriefs").listDocuments()).map((d) => d.id)).toEqual([U]);
+    });
+
+    it("takes the doc id when the doc's eventKey field disagrees and the doc id is a valid event id", async () => {
+      await seedSolo("sd2", { events: [], recoveryDays: null });
+      await db.doc(`users/sd2/raceDebriefs/${U}`).set(stored({ eventKey: "2026-11-20_aaaaaaaaaa" }));
+      expect(await view("sd2")).toMatchObject({ event: { key: U }, debrief: { status: "answered" } });
+    });
+
+    it("lists the debrief under its doc id, the key the client matches to the event", async () => {
+      await seedSolo("sd3", { events: [], recoveryDays: null });
+      await db.doc(`users/sd3/raceDebriefs/${U}`).set(stored({ eventKey: "2026-11-20_aaaaaaaaaa" }));
+      const res = await view("sd3");
+      expect(res).toMatchObject({ event: { key: U } });
+      expect(res.pastDebriefs).toEqual([expect.objectContaining({ eventKey: U })]);
+    });
+  });
+
+  describe("an event with a path-like id in a stored plan-history program", () => {
+    it.each(["a/b/c", "a".repeat(300)])("falls back to the legacy key for the id %j and never makes it a doc path", async (id) => {
+      await seedSolo("ph1", { lastDay: "2027-02-28", recoveryDays: null, events: [] });
+      const old = db.collection("users/ph1/programs").doc();
+      await old.set(programDoc(LAST_DAY, 7, [{ ...DOUBLES, id }], false, "archived"));
+      await db.collection("users/ph1/planHistory").add({ source: "personal", programId: old.id, mode: "update", phase: "Taper", createdAt: Timestamp.now() });
+      setNow("2026-12-02T04:00:00Z");
+      expect(await view("ph1")).toMatchObject({ event: { key: DKEY, name: DOUBLES.name } });
+      await save("ph1", {}, SG, DKEY);
+      expect((await db.collection("users/ph1/raceDebriefs").listDocuments()).map((d) => d.id)).toEqual([DKEY]);
+    });
+  });
+
+  describe("an event whose id is its legacy key", () => {
+    it("is keyed as the computed key, so the debrief saved before ids stays found (edge 1)", async () => {
+      await seedSolo("k1", { events: [{ ...DOUBLES, id: DKEY }] });
+      await save("k1", {}, SG, DKEY);
+      expect(await view("k1")).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" } });
+    });
+
+    it("keeps the old debrief when renamed, without writing it again (edge 2)", async () => {
+      await seedSolo("k2", { events: [DOUBLES] });
+      await save("k2", { body: "sore" }, SG, DKEY);
+      const before = (await debriefAt("k2", DKEY)).data()!;
+      await db.doc("users/k2").update({ "athlete.events": [{ name: "City Doubles Race Final", date: "2026-11-28", id: DKEY }] });
+      expect(await view("k2")).toMatchObject({ event: { key: DKEY, name: "City Doubles Race Final" }, debrief: { status: "answered" } });
+      expect((await debriefAt("k2", DKEY)).data()).toEqual(before);
+    });
+  });
+
+  describe("an event whose id is invalid or path-like", () => {
+    it.each(GARBAGE.map((id, i) => [id, i] as const))("falls back to the legacy key for the id %j (edge 8)", async (id, i) => {
+      await seedSolo(`b${i}`, { events: [{ ...DOUBLES, id }] });
+      expect(await view(`b${i}`)).toMatchObject({ event: { key: DKEY } });
+      await save(`b${i}`, {}, SG, DKEY);
+      expect((await db.collection(`users/b${i}/raceDebriefs`).listDocuments()).map((d) => d.id)).toEqual([DKEY]);
+    });
+
+    it("falls back for a non-string id", async () => {
+      await seedSolo("b-num", { events: [{ ...DOUBLES, id: 123 }] });
+      expect(await view("b-num")).toMatchObject({ event: { key: DKEY } });
+    });
+  });
+
+  describe("events with the same name and date", () => {
+    it("share one key and one banner when they have no ids, as before (edge 7)", async () => {
+      await seedSolo("d1", { events: [DOUBLES, { ...DOUBLES }] });
+      await save("d1", {}, SG, DKEY);
+      expect(await view("d1")).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" } });
+      expect((await db.collection("users/d1/raceDebriefs").get()).size).toBe(1);
+    });
+
+    it("keep their own ids when they have them, and the first one is the event to recover from", async () => {
+      await seedSolo("d2", { events: [{ ...DOUBLES, id: U }, { ...DOUBLES, id: U2 }] });
+      expect(await view("d2")).toMatchObject({ event: { key: U } });
+    });
+  });
+
+  describe("an undated event with a uuid id", () => {
+    it("never becomes the event to recover from, and leaves a dated event alone (edge 6)", async () => {
+      await seedSolo("u1", { events: [{ name: "Open Date Trail", date: null, id: U2 }, DOUBLES] });
+      expect(await view("u1")).toMatchObject({ event: { key: DKEY } });
+    });
+
+    it("has no debrief to save", async () => {
+      await seedSolo("u2", { events: [{ name: "Open Date Trail", date: null, id: U2 }, DOUBLES] });
+      await expect(save("u2", {}, SG, U2)).rejects.toMatchObject({ code: "failed-precondition" });
+      expect((await db.collection("users/u2/raceDebriefs").get()).size).toBe(0);
+    });
+  });
+
+  describe("the callables' event key (edge 9)", () => {
+    it.each(GARBAGE.map((k) => [k]))("reject %j", async (key) => {
+      await seedSolo("v1", { events: [{ ...DOUBLES, id: U }] });
+      await expect(save("v1", {}, SG, key)).rejects.toMatchObject({ code: "invalid-argument" });
+      await expect(call(saveRaceDebrief, "v1", { eventKey: key, skip: true, timeZone: SG })).rejects.toMatchObject({ code: "invalid-argument" });
+      await expect(call(generateRaceDebrief, "v1", { eventKey: key, timeZone: SG })).rejects.toMatchObject({ code: "invalid-argument" });
+      await expect(call(setNextGoal, "v1", { eventKey: key, timeZone: SG, choice: "noEvent" })).rejects.toMatchObject({ code: "invalid-argument" });
+      expect((await db.collection("users/v1/raceDebriefs").get()).size).toBe(0);
+    });
+
+    it("accept a legacy key and a uuid on each callable", async () => {
+      await seedSolo("v2", { events: [{ ...DOUBLES, id: U }] });
+      await save("v2", {}, SG, U);
+      await call(generateRaceDebrief, "v2", { eventKey: U, timeZone: SG });
+      expect(await call(setNextGoal, "v2", { eventKey: U, timeZone: SG, choice: "noEvent" })).toMatchObject({ choice: "noEvent" });
+      expect((await debriefAt("v2", U)).get("nextGoal.choice")).toBe("noEvent");
+      await save("v2", {}, SG, U);
+
+      await seedSolo("v3", { events: [DOUBLES] });
+      await save("v3", {}, SG, DKEY);
+      await call(generateRaceDebrief, "v3", { eventKey: DKEY, timeZone: SG });
+      expect(await call(setNextGoal, "v3", { eventKey: DKEY, timeZone: SG, choice: "noEvent" })).toMatchObject({ choice: "noEvent" });
+    });
+  });
+
+  describe("setNextGoal", () => {
+    it("adds a new event to a profile whose events carry ids, keeping their ids (edge 14)", async () => {
+      await seedSolo("g1", { events: [{ ...DOUBLES, id: U }] });
+      await save("g1", {}, SG, U);
+      await call(setNextGoal, "g1", { eventKey: U, timeZone: SG, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
+      expect((await db.doc("users/g1").get()).get("athlete.events")).toEqual([
+        expect.objectContaining({ ...DOUBLES, id: U }), expect.objectContaining({ name: "Half B", date: "2027-03-01" }),
+      ]);
+    });
+
+    it("does not add an event with the same name and date as one that already has an id (edge 14)", async () => {
+      const ahead = { name: "Half B", date: "2027-03-01" };
+      await seedSolo("g2", { events: [{ ...DOUBLES, id: DKEY }, { ...ahead, id: U2 }] });
+      await save("g2", {}, SG, DKEY);
+      await call(setNextGoal, "g2", { eventKey: DKEY, timeZone: SG, choice: "event", event: ahead });
+      expect((await db.doc("users/g2").get()).get("athlete.events")).toEqual([expect.objectContaining({ ...DOUBLES, id: DKEY }), expect.objectContaining({ ...ahead, id: U2 })]);
+    });
+
+    it("does not add an event with the same name and date as an id-less one, as before", async () => {
+      await seedSolo("g3", { events: [DOUBLES, { name: "Half B", date: "2027-03-01" }] });
+      await save("g3", {}, SG, DKEY);
+      await call(setNextGoal, "g3", { eventKey: DKEY, timeZone: SG, choice: "event", event: { name: " half b ", date: "2027-03-01" } });
+      expect((await db.doc("users/g3").get()).get("athlete.events")).toHaveLength(2);
+    });
+  });
+
+  describe("a group's events", () => {
+    beforeEach(() => setNow("2026-11-30T12:00:00Z"));
+    const groupView = (uid: string, timeZone: string) => call(getAfterRace, uid, { timeZone });
+
+    it("give leader and members one key from the group's id, and their debriefs and the group record follow it (edge 13)", async () => {
+      const program = await seedGroupWith([{ ...DOUBLES, id: U }]);
+      expect(await groupView("mem", KIRITIMATI)).toMatchObject({ event: { key: U }, banner: { kind: "howDidItGo" } });
+      await save("lead", { body: "fresh" }, PAGO, U);
+      await save("mem", { body: "hurts" }, KIRITIMATI, U);
+      expect((await db.doc(`users/mem/raceDebriefs/${U}`).get()).data()).toMatchObject({ eventKey: U, source: "group", groupId: "g1" });
+      expect((await db.doc(`groups/g1/afterRace/${U}`).get()).data()).toMatchObject({ eventName: DOUBLES.name, recovery: { adjustDays: 3 } });
+      expect(await recoveryEnd(program)).toBe("2026-12-09");
+    });
+
+    it("keep the group's debrief and record when the leader renames the event", async () => {
+      await seedGroupWith([{ ...DOUBLES, id: U }]);
+      await save("mem", {}, KIRITIMATI, U);
+      await db.doc("groups/g1").update({ events: [{ name: "City Doubles Race Final", date: DOUBLES.date, id: U }] });
+      expect(await groupView("mem", KIRITIMATI)).toMatchObject({ event: { key: U, name: "City Doubles Race Final" }, debrief: { status: "answered" } });
+    });
+
+    it("let the leader set the next goal under the uuid, keeping every event's id in the group", async () => {
+      await seedGroupWith([{ ...DOUBLES, id: U }]);
+      await save("lead", {}, PAGO, U);
+      await call(setNextGoal, "lead", { eventKey: U, timeZone: PAGO, choice: "event", event: { name: "Half B", date: "2027-03-01" } });
+      expect((await db.doc(`groups/g1/afterRace/${U}`).get()).get("nextGoal")).toMatchObject({ choice: "event", setBy: "lead" });
+      expect((await db.doc("groups/g1").get()).get("events")).toEqual([
+        expect.objectContaining({ ...DOUBLES, id: U }), expect.objectContaining({ name: "Half B", date: "2027-03-01" }),
+      ]);
+    });
+
+    it("read a legacy-key id as the key the old debriefs and records sit under", async () => {
+      await seedGroupWith([{ ...DOUBLES, id: DKEY }]);
+      await save("mem", {}, KIRITIMATI, DKEY);
+      expect(await groupView("mem", KIRITIMATI)).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" } });
+    });
+  });
+
+  describe("planRecovery", () => {
+    const planFor = (uid: string, events: object[]) => planRecovery(db, soloScope(uid), roadmap(LAST_DAY, null), events as never, "2026-11-30", "prog1");
+
+    it("writes the recovery record to the debrief under the event's uuid", async () => {
+      await db.doc(`users/r1/raceDebriefs/${U}`).set({ eventKey: U, status: "answered", answers: answers({ body: "hurts" }), source: "personal", groupId: null });
+      const planned = await planFor("r1", [{ ...DOUBLES, id: U }]);
+      expect(planned?.record?.ref.path).toBe(`users/r1/raceDebriefs/${U}`);
+      expect(planned?.record?.data).toMatchObject({ recovery: { adjustDays: 3, programId: "prog1" } });
+    });
+
+    it("finds a renamed event's debrief through its legacy-key id", async () => {
+      await db.doc(`users/r2/raceDebriefs/${DKEY}`).set({ eventKey: DKEY, status: "answered", answers: answers(), source: "personal", groupId: null });
+      const planned = await planFor("r2", [{ name: "City Doubles Race Final", date: DOUBLES.date, id: DKEY }]);
+      expect(planned?.record?.ref.path).toBe(`users/r2/raceDebriefs/${DKEY}`);
+    });
+
+    it("keeps using the legacy key for an event with no id, as before", async () => {
+      await db.doc(`users/r3/raceDebriefs/${DKEY}`).set({ eventKey: DKEY, status: "answered", answers: answers(), source: "personal", groupId: null });
+      const planned = await planFor("r3", [DOUBLES]);
+      expect(planned?.record?.ref.path).toBe(`users/r3/raceDebriefs/${DKEY}`);
+    });
+
+    it("does not pick up a debrief stored under the legacy key for an event holding a uuid", async () => {
+      await db.doc(`users/r4/raceDebriefs/${DKEY}`).set({ eventKey: DKEY, status: "answered", answers: answers(), source: "personal", groupId: null });
+      const planned = await planFor("r4", [{ ...DOUBLES, id: U }]);
+      expect(planned?.record).toBeNull();
+    });
+  });
+
+  describe("an event with a malformed date in the profile", () => {
+    const BAD = { name: DOUBLES.name, date: "2026-11-29/a/b" };
+    const nested = (uid: string) => db.doc(`users/${uid}/raceDebriefs/${legacyEventKey(BAD)}`);
+    const answered = { status: "answered", answers: answers({ body: "hurts" }), source: "personal", groupId: null };
+
+    it("is never the event to recover from, and no nested debrief path is read", async () => {
+      await seedSolo("m1", { events: [BAD] });
+      await nested("m1").set({ ...answered, eventName: BAD.name, eventDate: BAD.date, eventEndDate: null });
+      expect(await view("m1")).toMatchObject({ event: null, banner: null, debrief: null });
+    });
+
+    it("leaves a well-formed event beside it as the event to recover from", async () => {
+      await seedSolo("m2", { events: [BAD, DOUBLES] });
+      expect(await view("m2")).toMatchObject({ event: { key: DKEY } });
+    });
+
+    it("gets no recovery record from a nested debrief path", async () => {
+      await nested("m3").set(answered);
+      const planned = await planRecovery(db, soloScope("m3"), roadmap(LAST_DAY, null), [BAD] as never, "2026-11-30", "prog1");
+      expect(planned?.record ?? null).toBeNull();
+    });
+  });
+
+  describe("today's data, with no ids anywhere", () => {
+    it("reads, saves and generates under the legacy key exactly as before", async () => {
+      await seedSolo("o1", { events: [DOUBLES] });
+      expect(await view("o1")).toMatchObject({ event: { key: DKEY }, banner: { kind: "howDidItGo" } });
+      await save("o1", { body: "sore" }, SG, DKEY);
+      await call(generateRaceDebrief, "o1", { eventKey: DKEY, timeZone: SG });
+      expect((await db.collection("users/o1/raceDebriefs").listDocuments()).map((d) => d.id)).toEqual([DKEY]);
+      expect(await view("o1")).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" }, pastDebriefs: [expect.objectContaining({ eventKey: DKEY })] });
+      expect((await db.doc("users/o1").get()).get("athlete.events")).toEqual([DOUBLES]);
+    });
+
+    it("finds a debrief written by hand under the legacy key, with no id on the event or the doc", async () => {
+      await seedSolo("o2", { events: [DOUBLES] });
+      await db.doc(`users/o2/raceDebriefs/${DKEY}`).set({
+        eventKey: DKEY, eventName: DOUBLES.name, eventDate: DOUBLES.date, eventEndDate: null, status: "answered", answers: answers(),
+        answerHistory: [answers()], source: "personal", groupId: null,
+      });
+      expect(await view("o2")).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" } });
+    });
+
+    it("finds a group's event, debriefs and records under the legacy key", async () => {
+      await seedGroupWith([DOUBLES]);
+      await save("mem", {}, KIRITIMATI, DKEY);
+      expect(await call(getAfterRace, "mem", { timeZone: KIRITIMATI })).toMatchObject({ event: { key: DKEY }, debrief: { status: "answered" } });
+      expect((await db.doc(`groups/g1/afterRace/${DKEY}`).get()).exists).toBe(true);
+    });
   });
 });

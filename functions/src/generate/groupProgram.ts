@@ -9,7 +9,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { extractStructuredJson, MODEL } from "../lib/claude";
 import {
-  programSharedSchema, programSharedJsonSchema, ProgramSharedOutput,
+  programSharedSchema, programSharedJsonSchema, ProgramSharedOutput, groupProgramOutputSchema,
   memberLayerSchema, memberLayerJsonSchema,
   ProgramOutput,
 } from "../lib/schemas";
@@ -371,7 +371,7 @@ export async function runGenerateGroupProgram(
           toolName: "record_group_program",
           toolDescription: "Record the group's shared training program structure.",
           inputSchema: programSharedJsonSchema,
-          validator: programSharedSchema,
+          validator: groupProgramOutputSchema,
           maxTokens: 8000,
         });
         // Which events appear and their weeksOut are enforced in code, not left

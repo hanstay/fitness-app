@@ -7,11 +7,13 @@
 //      group's roadmap even once the group has its own authoritative list.
 // Pure — no Firebase dependency, unit-testable without any API call.
 import type { EventOutput } from "./schemas";
+import { storedEventId } from "./eventIdFormat";
 
 export interface DatedEvent {
   name: string;
   date?: string | null;
   endDate?: string | null;
+  id?: unknown;
 }
 
 export function lastDayOf(event: DatedEvent): string | null {
@@ -68,12 +70,14 @@ export function reconcileEvents(
 ): EventOutput[] {
   const todayIso = today.toISOString().slice(0, 10);
   if (statedEvents.length === 0) {
-    return upcomingEvents(llmEvents, todayIso).map((e) => ({ ...e, weeksOut: computeWeeksOut(e.date, today) }));
+    return upcomingEvents(llmEvents, todayIso).map(({ id: _id, ...e }) => ({ ...e, weeksOut: computeWeeksOut(e.date, today) }));
   }
   const byName = new Map(llmEvents.map((e) => [e.name.trim().toLowerCase(), e]));
   return upcomingEvents(statedEvents, todayIso).map((stated) => {
     const match = byName.get(stated.name.trim().toLowerCase());
+    const id = storedEventId(stated);
     return {
+      ...(id ? { id } : {}),
       name: stated.name,
       date: stated.date ?? null,
       ...(stated.endDate ? { endDate: stated.endDate } : {}),
