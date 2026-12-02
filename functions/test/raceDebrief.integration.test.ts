@@ -1044,9 +1044,11 @@ describe("a group's race debrief", () => {
     it("uses the zone sent with the request, not the leader's stored zone", async () => {
       setNow(NOON_UTC);
       await seedGroup();
+      await db.doc(`users/lead/raceDebriefs/${KEY}`).set({ eventName: RACE.name, eventDate: RACE.date, eventEndDate: null });
       await db.doc("groups/g1").update({ events: stored("2026-12-01") });
-      await db.doc("users/lead/state/summary").update({ timeZone: KIRITIMATI });
-      await expect(addNext(PAGO)).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
+      await db.doc("users/lead/state/summary").update({ timeZone: PAGO });
+      await addNext(KIRITIMATI);
+      expect((await db.doc("groups/g1").get()).get("events")).toHaveLength(12);
     });
   });
 
