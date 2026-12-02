@@ -36,8 +36,17 @@ export function keptFieldsOf(event) {
   return Object.fromEntries(KEPT_FIELDS.filter((f) => event[f] != null).map((f) => [f, event[f]]));
 }
 
+export async function eventsWithIds(events) {
+  try {
+    return await withEventIds(events);
+  } catch (err) {
+    console.error("[events] couldn't assign event ids", err);
+    return events || [];
+  }
+}
+
 export async function eventsForEditing(events, today = localToday()) {
-  return splitEvents(await withEventIds(events), today);
+  return splitEvents(await eventsWithIds(events), today);
 }
 
 function eventRow(event = {}) {
