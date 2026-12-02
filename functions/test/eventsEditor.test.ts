@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 // @ts-expect-error: a browser module with no types
 import { isPastEvent, splitEvents, collectEvents, shiftEndDate } from "../../public/js/events-editor.js";
@@ -6,6 +8,7 @@ import * as editorModule from "../../public/js/events-editor.js";
 import { reconcileEvents } from "../src/lib/eventReconciliation";
 
 const TODAY = "2026-11-30";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe("isPastEvent", () => {
   it.each([
@@ -52,16 +55,52 @@ describe("collectEvents", () => {
       row("Hyrox", "2026-10-01", { finishTimeMinutes: 85 }),
     ];
     expect(collectEvents(container(rows))).toEqual([
-      { name: "Upcoming", date: "2027-02-01" },
-      { name: "Undated", date: null },
-      { name: "Stage race", date: "2026-11-01", endDate: "2026-11-03", finishTimeMinutes: 600 },
-      { name: "Hyrox", date: "2026-10-01", finishTimeMinutes: 85 },
+      { name: "Upcoming", date: "2027-02-01", id: expect.stringMatching(UUID) },
+      { name: "Undated", date: null, id: expect.stringMatching(UUID) },
+      { name: "Stage race", date: "2026-11-01", endDate: "2026-11-03", finishTimeMinutes: 600, id: expect.stringMatching(UUID) },
+      { name: "Hyrox", date: "2026-10-01", finishTimeMinutes: 85, id: expect.stringMatching(UUID) },
     ]);
   });
 
   it("never saves an endDate before the date", () => {
     const rows = [row("Stage race", "2026-12-10", { endDate: "2026-11-03", finishTimeMinutes: 600 })];
-    expect(collectEvents(container(rows))).toEqual([{ name: "Stage race", date: "2026-12-10", finishTimeMinutes: 600 }]);
+    expect(collectEvents(container(rows))).toEqual([{ name: "Stage race", date: "2026-12-10", finishTimeMinutes: 600, id: expect.stringMatching(UUID) }]);
+  });
+
+  describe("event ids", () => {
+    const existing = "2026-10-01_0123456789";
+
+    it("keeps an existing id through a rename and a date change", () => {
+      const rows = [row("Renamed Hyrox", "2026-10-08", { id: existing, finishTimeMinutes: 85 })];
+      expect(collectEvents(container(rows))).toEqual([{ name: "Renamed Hyrox", date: "2026-10-08", finishTimeMinutes: 85, id: existing }]);
+    });
+
+    it("assigns a fresh uuid to a row without an id, different for each row", () => {
+      const out = collectEvents(container([row("A", "2027-01-01"), row("B", "2027-01-01")]));
+      expect(out[0].id).toMatch(UUID);
+      expect(out[1].id).toMatch(UUID);
+      expect(out[0].id).not.toBe(out[1].id);
+    });
+
+    it("never overwrites an existing uuid", () => {
+      const uuid = "123e4567-e89b-42d3-a456-426614174000";
+      expect(collectEvents(container([row("A", "", { id: uuid })]))[0].id).toBe(uuid);
+    });
+
+    it("does not add an id to a row without a name", () => {
+      expect(collectEvents(container([row("  ", "2027-01-01")]))).toEqual([]);
+    });
+
+    it("returns no events and no ids for an empty editor", () => {
+      expect(collectEvents(container([]))).toEqual([]);
+    });
+  });
+});
+
+describe("renderEventsEditor", () => {
+  it("keeps id among the fields a row carries through editing", () => {
+    const rowSource = readFileSync(join(__dirname, "../../public/js/events-editor.js"), "utf8");
+    expect(rowSource).toMatch(/const KEPT_FIELDS = \[[^\]]*"id"[^\]]*\]/);
   });
 });
 
