@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { WEEKDAYS } from "./days";
 import { validTimeZone } from "./timeZone";
+import { EVENT_ID } from "./eventId";
 
 export const bodyScanExtractionSchema = z.object({
   weight_kg: z.number().min(20).max(300).nullable(),
@@ -87,12 +88,15 @@ const currentStateJsonSchema = {
   required: ["summary", "trainingLoad", "highlights"],
 };
 
+const eventIdSchema = z.string().regex(EVENT_ID, "Unknown event.");
+
 const eventSchema = z.object({
   name: z.string(),
   date: z.string().nullable(),
   endDate: z.string().nullable().optional(),
   weeksOut: z.string().nullable(),
   goal: z.string(),
+  id: eventIdSchema.optional(),
 });
 export type EventOutput = z.infer<typeof eventSchema>;
 
@@ -486,6 +490,7 @@ export const groupEventInputSchema = z.object({
     .positive("Finish time should be more than zero.")
     .max(MAX_FINISH_TIME_MINUTES, "Finish time looks too long.")
     .nullable().optional(),
+  id: eventIdSchema.optional(),
 }).refine((e) => !e.date || !e.endDate || e.endDate >= e.date, {
   message: "The end date can't be before the start date.",
   path: ["endDate"],
@@ -493,7 +498,6 @@ export const groupEventInputSchema = z.object({
 export type GroupEventInput = z.infer<typeof groupEventInputSchema>;
 
 const timeZoneSchema = z.string().refine((zone) => !!validTimeZone(zone), "Unknown time zone.");
-const eventKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}_[0-9a-f]{10}$/, "Unknown event.");
 
 export const raceDebriefAnswersSchema = z.object({
   outcome: z.enum(["better", "asHoped", "tougher", "didNotFinish", "didNotRace"]),
@@ -509,29 +513,29 @@ export type RaceDebriefAnswers = z.infer<typeof raceDebriefAnswersSchema>;
 
 export const saveRaceDebriefInputSchema = z.union([
   z.object({
-    eventKey: eventKeySchema,
+    eventKey: eventIdSchema,
     answers: raceDebriefAnswersSchema.refine((a) => a.outcome !== "didNotRace" || a.finishTimeMinutes == null, {
       message: "No finish time for a race you didn't start.",
       path: ["finishTimeMinutes"],
     }),
     timeZone: timeZoneSchema,
   }).strict(),
-  z.object({ eventKey: eventKeySchema, skip: z.literal(true), timeZone: timeZoneSchema }).strict(),
+  z.object({ eventKey: eventIdSchema, skip: z.literal(true), timeZone: timeZoneSchema }).strict(),
 ]);
 export type SaveRaceDebriefInput = z.infer<typeof saveRaceDebriefInputSchema>;
 
-export const raceDebriefRequestSchema = z.object({ eventKey: eventKeySchema, timeZone: timeZoneSchema }).strict();
+export const raceDebriefRequestSchema = z.object({ eventKey: eventIdSchema, timeZone: timeZoneSchema }).strict();
 
 export const afterRaceRequestSchema = z.object({ timeZone: timeZoneSchema }).strict();
 
 export const nextGoalInputSchema = z.discriminatedUnion("choice", [
   z.object({
-    eventKey: eventKeySchema,
+    eventKey: eventIdSchema,
     choice: z.literal("event"),
     event: groupEventInputSchema.refine((e) => !!(e.date ?? e.endDate), { message: "Add a date.", path: ["date"] }),
     timeZone: timeZoneSchema,
   }).strict(),
-  z.object({ eventKey: eventKeySchema, choice: z.literal("noEvent"), timeZone: timeZoneSchema }).strict(),
+  z.object({ eventKey: eventIdSchema, choice: z.literal("noEvent"), timeZone: timeZoneSchema }).strict(),
 ]);
 export type NextGoalInput = z.infer<typeof nextGoalInputSchema>;
 
