@@ -182,7 +182,7 @@ export const WRITE_DAYS = 60;
 const READ_CAP_DAYS = 21;
 const READ_FALLBACK_DAYS = 7;
 
-export function debriefCard(view) {
+export function debriefCard(view, { read = false } = {}) {
   const { event, banner, debrief, recoveryEnd, today } = view ?? {};
   if (!event || banner || debrief?.status !== "answered") return null;
   const lastDay = event.endDate ?? event.date;
@@ -191,6 +191,7 @@ export function debriefCard(view) {
       ? { kind: "write", text: "Your race debrief is ready to write", href: "debrief.html" }
       : null;
   }
+  if (!read) return null;
   const cap = addDays(lastDay, READ_CAP_DAYS);
   const readUntil = recoveryEnd ? (recoveryEnd < cap ? recoveryEnd : cap) : addDays(lastDay, READ_FALLBACK_DAYS);
   return today <= readUntil ? { kind: "read", text: "Read your race debrief", href: "debrief.html" } : null;
@@ -240,20 +241,63 @@ export function pastEventLine(debrief) {
 
 const LISTED_RACES = 50;
 const LISTED_STATUSES = new Set(["answered", "didNotRace"]);
+const debriefHref = (key) => `debrief.html?event=${encodeURIComponent(key)}`;
+const matchKey = (date, name) => `${date}|${nameKey(name)}`;
 
-/** The Race debriefs list on Program, newest first, or null when there is nothing to list. */
-export function raceDebriefRows(view) {
-  const listed = (view?.pastDebriefs || []).filter((d) => LISTED_STATUSES.has(d.status));
-  if (!listed.length) return null;
-  const rows = [...listed].sort((a, b) => b.date.localeCompare(a.date)).map((d) => {
-    const answered = d.status === "answered";
-    return {
+function debriefRow(d, event, eventIndex) {
+  const answered = d.status === "answered";
+  return {
+    date: d.date,
+    row: {
       name: d.name,
       dates: datesWithYear(d),
-      finish: answered ? formatFinishTime(d.finishTimeMinutes) : null,
+      finish: answered ? formatFinishTime(d.finishTimeMinutes ?? event?.finishTimeMinutes) : null,
       label: answered ? null : "Didn't race",
-      href: answered ? `debrief.html?event=${encodeURIComponent(d.eventKey)}` : null,
-    };
+      href: answered ? debriefHref(d.eventKey) : null,
+      eventIndex,
+    },
+  };
+}
+
+function eventRow(e, eventIndex) {
+  const date = e.date ?? e.endDate;
+  return {
+    date,
+    row: {
+      name: e.name,
+      dates: datesWithYear({ date, endDate: e.endDate }),
+      finish: formatFinishTime(e.finishTimeMinutes),
+      label: null,
+      href: null,
+      eventIndex,
+    },
+  };
+}
+
+/**
+ * Profile's Past events: listed debriefs plus the profile's past events, one row per race,
+ * newest first. `eventIndex` is the row's place in `pastEvents`, or null for a debrief only.
+ */
+export function pastEventRows(view, pastEvents) {
+  const debriefs = (view?.pastDebriefs || []).filter((d) => LISTED_STATUSES.has(d.status));
+  const events = (pastEvents || []).map((e, index) => ({ e, index })).filter(({ e }) => e?.date ?? e?.endDate);
+  const eventsByKey = new Map();
+  for (const item of events) {
+    const key = matchKey(item.e.date ?? item.e.endDate, item.e.name);
+    if (!eventsByKey.has(key)) eventsByKey.set(key, item);
+  }
+  const matched = new Set();
+  const fromDebriefs = debriefs.map((d) => {
+    const item = eventsByKey.get(matchKey(d.date, d.name));
+    if (item && !matched.has(item.index)) {
+      matched.add(item.index);
+      return debriefRow(d, item.e, item.index);
+    }
+    return debriefRow(d, null, null);
   });
-  return { rows, note: view.moreDebriefs ? `Showing your ${LISTED_RACES} most recent races.` : null };
+  const fromEvents = events.filter(({ index }) => !matched.has(index)).map(({ e, index }) => eventRow(e, index));
+  const all = [...fromDebriefs, ...fromEvents];
+  if (!all.length) return null;
+  const rows = all.sort((a, b) => b.date.localeCompare(a.date)).map((r) => r.row);
+  return { rows, note: view?.moreDebriefs ? `Showing debriefs for your ${LISTED_RACES} most recent races.` : null };
 }
