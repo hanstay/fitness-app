@@ -998,7 +998,7 @@ describe("a group's race debrief", () => {
 
     await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event });
     await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "event", event });
-    expect((await db.doc("groups/g1").get()).get("events")).toEqual([RACE, expect.objectContaining(event)]);
+    expect((await db.doc("groups/g1").get()).get("events")).toEqual([{ ...RACE, id: KEY }, expect.objectContaining(event)]);
     expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toMatchObject({ choice: "event", setBy: "lead" });
     expect((await viewOf("mem", PAGO)).nextGoal.show).toBe(false);
   });
