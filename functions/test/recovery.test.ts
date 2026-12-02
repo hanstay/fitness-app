@@ -3,7 +3,8 @@ import {
   recoveryLengthDays, recoveryLengthInput, eventActivity, recoveryWeek, recoveryProgram, RECOVERY_PHASE_NAME,
   withEasyDays, type Week,
 } from "../src/lib/recovery";
-import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, sameEasyDays, usableEasyDays, weekWithoutEasyDays } from "../src/lib/easyDays";
+import { easyWindow, easyDaysPlan, easyDaysChangeSummary, easyDaysWeek, sameEasyDays, sameEasyEvent, usableEasyDays, weekWithoutEasyDays } from "../src/lib/easyDays";
+import { legacyEventKey } from "../src/lib/eventId";
 import { programSchema } from "../src/lib/schemas";
 
 describe("recoveryLengthDays", () => {
@@ -351,6 +352,56 @@ describe("easy days after a tune-up", () => {
       { day: "Friday", focus: "Rest", note: null },
     ]);
     expect(easyDaysWeek(entered.week, entered.easyDays, null, schedule).week).toEqual(coachWeek);
+  });
+
+  describe("easy days follow the event by id, not by its name", () => {
+    const schedule = { daysPerWeek: 4, sessionLengthMinutes: 60 };
+    const window = { start: "2026-10-26", end: "2026-10-29" };
+    const ID = "0b6f7c1e-2a4d-4c8e-9f10-3a5b7c9d1e2f";
+    const half = { id: ID, name: "Half", date: "2026-10-25" };
+    const renamed = { ...half, name: "City Half Marathon" };
+    const entered = easyDaysWeek(coachWeek, null, easyDaysPlan(half, window, "2026-10-26"), schedule);
+    const legacy = (() => {
+      const { eventId: _dropped, ...rest } = entered.easyDays as unknown as Record<string, unknown>;
+      return rest as never;
+    })();
+
+    it("records the event's id, or its date-and-name key when it has none", () => {
+      expect(easyDaysPlan(half, window, "2026-10-26")?.eventId).toBe(ID);
+      expect(easyDaysPlan({ name: "Half", date: "2026-10-25" }, window, "2026-10-26")?.eventId)
+        .toBe(legacyEventKey({ name: "Half", date: "2026-10-25" }));
+      expect(entered.easyDays?.eventId).toBe(ID);
+    });
+
+    it("treats a renamed event as the same event", () => {
+      expect(sameEasyEvent(entered.easyDays, renamed)).toBe(true);
+    });
+
+    it("treats another event with the same name and date as a different event", () => {
+      expect(sameEasyEvent(entered.easyDays, { ...half, id: "1c7a8d2f-3b5e-4d9f-8a21-4b6c8dae2f30" })).toBe(false);
+    });
+
+    it("matches a record saved before ids by the event's date-and-name key, even after a rename", () => {
+      const stamped = { id: legacyEventKey(half), name: "Half", date: half.date };
+      expect(sameEasyEvent(legacy, stamped)).toBe(true);
+      expect(sameEasyEvent(legacy, { ...stamped, name: "City Half Marathon" })).toBe(true);
+      expect(sameEasyEvent(legacy, half)).toBe(false);
+    });
+
+    it("ignores a stored id that isn't a valid event id", () => {
+      const bad = { ...(legacy as object), eventId: "../../x" } as never;
+      expect(usableEasyDays(bad)).not.toBeNull();
+      expect(sameEasyEvent(bad, { id: legacyEventKey(half), name: "Half", date: half.date })).toBe(true);
+    });
+
+    it("keeps the days through a rename and shows the new name", () => {
+      const next = easyDaysWeek(entered.week, entered.easyDays, easyDaysPlan(renamed, window, "2026-10-28"), schedule);
+      expect(next.easyDays?.eventName).toBe("City Half Marathon");
+      expect(next.easyDays?.eventId).toBe(ID);
+      expect(sameEasyDays(entered.easyDays, { ...entered.easyDays!, eventName: "Half" })).toBe(true);
+      expect(sameEasyDays(entered.easyDays, { ...next.easyDays!, weekdays: entered.easyDays!.weekdays })).toBe(false);
+      expect(weekWithoutEasyDays(next.week, next.easyDays)).toEqual(coachWeek);
+    });
   });
 
   describe("easyDaysWeek as the window moves through the week", () => {

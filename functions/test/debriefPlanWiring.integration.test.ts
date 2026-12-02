@@ -357,6 +357,29 @@ describe("tune-ups and easy days are unaffected", () => {
   });
 });
 
+describe("easy days follow a renamed tune-up by its id", () => {
+  it("keeps the stored easy-days window when the tune-up is renamed", async () => {
+    const ID = "5d2e8f1a-7b3c-4e6d-9a0b-1c2d3e4f5a6b";
+    const tuneUp = { id: ID, name: "Tune-up 10k", date: "2026-11-27" };
+    const window = { start: "2026-11-28", end: "2026-12-02" };
+    const program = await seedSolo("t-rename", {
+      events: [{ ...tuneUp, name: "Harbour 10k" }, { name: "Marathon", date: "2027-01-20" }],
+      roadmap: [phase("Build", "2026-10-01", "2027-01-20")], index: 0,
+    });
+    await program.update({
+      easyDays: {
+        eventId: ID, eventName: tuneUp.name, eventDate: tuneUp.date, window, weekdays: ["Monday"],
+        replaced: { weeklyStructure: [{ day: "Monday", focus: "Upper", note: null }], sessions: [] },
+      },
+    });
+
+    await runGenerateProgram("t-rename");
+
+    const easyDays = (await activeSolo("t-rename")).easyDays;
+    expect(easyDays).toMatchObject({ eventId: ID, eventName: "Harbour 10k", window });
+  });
+});
+
 describe("group", () => {
   const GROUP_RACE = { name: "Relay Race", date: "2026-09-12" };
   const GKEY = legacyEventKey(GROUP_RACE);
