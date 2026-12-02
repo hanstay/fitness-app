@@ -7,7 +7,7 @@
 // of the Anthropic SDK.
 import {
   programOverviewSchema, programScheduleSchema, programUpdateSchema,
-  programSharedSchema, memberLayerSchema, mealPlanSchema, bodyScanExtractionSchema,
+  groupProgramOutputSchema, memberLayerSchema, mealPlanSchema, bodyScanExtractionSchema,
 } from "../../src/lib/schemas";
 
 const exercise = (name: string, overrides: Partial<Record<string, unknown>> = {}) => ({
@@ -161,7 +161,7 @@ const VALIDATORS: Record<string, { safeParse: (v: unknown) => { success: boolean
   record_program_overview: programOverviewSchema,
   record_program_schedule: programScheduleSchema,
   record_program_update: programUpdateSchema,
-  record_group_program: programSharedSchema,
+  record_group_program: groupProgramOutputSchema,
   record_member_layer: memberLayerSchema,
   record_meal_plan: mealPlanSchema,
   record_body_scan: bodyScanExtractionSchema,

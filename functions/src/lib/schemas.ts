@@ -96,9 +96,9 @@ const eventSchema = z.object({
   endDate: z.string().nullable().optional(),
   weeksOut: z.string().nullable(),
   goal: z.string(),
-  id: eventIdSchema.optional(),
 });
-export type EventOutput = z.infer<typeof eventSchema>;
+const programEventSchema = eventSchema.extend({ id: eventIdSchema.optional() });
+export type EventOutput = z.infer<typeof programEventSchema>;
 
 const eventJsonSchema = {
   type: "object",
@@ -211,7 +211,7 @@ export const programSchema = z.object({
   split: z.string(),
   daysPerWeek: z.number().int().min(1).max(7),
   currentState: currentStateSchema,
-  events: z.array(eventSchema),
+  events: z.array(programEventSchema),
   roadmap: z.array(roadmapPhaseSchema),
   weeklyStructure: z.array(weeklyDaySchema),
   sessions: z.array(sessionSchema).min(1).max(10),
@@ -395,6 +395,7 @@ const PROGRAM_SHARED_FIELD_MASK = {
 export const PROGRAM_SHARED_FIELDS = Object.keys(PROGRAM_SHARED_FIELD_MASK) as (keyof ProgramOutput)[];
 export const programSharedSchema = programSchema.pick(PROGRAM_SHARED_FIELD_MASK);
 export type ProgramSharedOutput = z.infer<typeof programSharedSchema>;
+export const groupProgramOutputSchema = programSharedSchema.extend({ events: z.array(eventSchema) });
 
 export const programSharedJsonSchema = {
   type: "object",
