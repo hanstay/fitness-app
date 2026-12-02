@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { getTestDb, clearFirestoreEmulator } from "./helpers/emulatorFirestore";
 import { afterRaceBriefFor, soloScope, type DebriefScope } from "../src/generate/afterRaceInputs";
 import { legacyEventKey } from "../src/lib/eventId";
@@ -98,6 +98,16 @@ describe("afterRaceBriefFor with an event id", () => {
     const scope: DebriefScope = { uid: "a", groupId: "g", memberUids: ["a"] };
     await seed("a", UUID, { groupId: "other", eventDate: "2026-11-20" });
     expect(await afterRaceBriefFor(db, scope, LAST_DAY, UUID)).toBeNull();
+  });
+
+  it("is null for a scope with no members, without reading any debrief", async () => {
+    const getAll = vi.spyOn(db, "getAll");
+    try {
+      expect(await afterRaceBriefFor(db, { uid: "a", groupId: "g", memberUids: [] }, LAST_DAY, UUID)).toBeNull();
+      expect(getAll).not.toHaveBeenCalled();
+    } finally {
+      getAll.mockRestore();
+    }
   });
 
   it("treats an invalid id as absent and looks up by date", async () => {
