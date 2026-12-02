@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { EVENT_ID, eventIdOf, legacyEventKey } from "../src/lib/eventId";
+import { EVENT_ID, eventDocId, eventIdOf, legacyEventKey } from "../src/lib/eventId";
 
 const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
 const race = { name: "City Doubles Race", date: "2026-11-29" };
@@ -93,5 +93,24 @@ describe("eventIdOf", () => {
     expect(eventIdOf(race)).toBe(eventIdOf({ ...race }));
     const other = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d";
     expect(eventIdOf({ ...race, id: UUID })).not.toBe(eventIdOf({ ...race, id: other }));
+  });
+});
+
+describe("eventDocId", () => {
+  it("is the event's id or legacy key when that is a valid event id", () => {
+    expect(eventDocId(race)).toBe(LEGACY);
+    expect(eventDocId({ ...race, id: UUID })).toBe(UUID);
+    expect(eventDocId({ name: race.name, date: "2026-11-29/a/b", id: UUID })).toBe(UUID);
+  });
+
+  it.each([
+    ["a date with a path in it", { name: race.name, date: "2026-11-29/a/b" }],
+    ["a parent-path date", { name: race.name, date: "../x" }],
+    ["a date with a time", { name: race.name, date: "2026-11-29T00:00" }],
+    ["an end date with a path in it", { name: race.name, date: null, endDate: "2026-11-29/a" }],
+    ["no date at all", { name: race.name, date: null }],
+    ["a path-like id and a path-like date", { name: race.name, date: "2026-11-29/a/b", id: "a/b" }],
+  ])("is null for %s, so it never becomes a doc path", (_, event) => {
+    expect(eventDocId(event)).toBeNull();
   });
 });

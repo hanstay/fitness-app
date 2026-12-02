@@ -376,3 +376,26 @@ describe("legacyEventKey with permanent event ids", () => {
     expect(legacyEventKey({ name: "City Doubles Race", date: "2026-11-29" })).toBe("2026-11-29_ce4dabbbc4");
   });
 });
+
+describe("findAfterRaceEvent with a malformed date", () => {
+  const bad = { name: "City Doubles Race", date: "2026-11-29/a/b" };
+  const doubles = { name: "City Doubles Race", date: "2026-11-29" };
+
+  it("never offers an event whose key is not a valid event id", () => {
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [bad], today: "2026-11-30" })).toBeNull();
+  });
+
+  it("offers a well-formed event beside it", () => {
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [bad, doubles], today: "2026-11-30" })?.key).toBe(legacyEventKey(doubles));
+  });
+
+  it("never offers such an event from plan history", () => {
+    const history = [{ roadmap: roadmapTo("2026-11-29", 7), events: [bad] }];
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2027-02-28"), events: [], history, today: "2026-12-02" })).toBeNull();
+  });
+
+  it("offers it under its own valid id", () => {
+    const id = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
+    expect(findAfterRaceEvent({ roadmap: roadmapTo("2026-11-29"), events: [{ ...bad, id }], today: "2026-11-30" })?.key).toBe(id);
+  });
+});

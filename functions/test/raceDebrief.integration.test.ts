@@ -1245,6 +1245,29 @@ describe("permanent event ids", () => {
     });
   });
 
+  describe("an event with a malformed date in the profile", () => {
+    const BAD = { name: DOUBLES.name, date: "2026-11-29/a/b" };
+    const nested = (uid: string) => db.doc(`users/${uid}/raceDebriefs/${legacyEventKey(BAD)}`);
+    const answered = { status: "answered", answers: answers({ body: "hurts" }), source: "personal", groupId: null };
+
+    it("is never the event to recover from, and no nested debrief path is read", async () => {
+      await seedSolo("m1", { events: [BAD] });
+      await nested("m1").set({ ...answered, eventName: BAD.name, eventDate: BAD.date, eventEndDate: null });
+      expect(await view("m1")).toMatchObject({ event: null, banner: null, debrief: null });
+    });
+
+    it("leaves a well-formed event beside it as the event to recover from", async () => {
+      await seedSolo("m2", { events: [BAD, DOUBLES] });
+      expect(await view("m2")).toMatchObject({ event: { key: DKEY } });
+    });
+
+    it("gets no recovery record from a nested debrief path", async () => {
+      await nested("m3").set(answered);
+      const planned = await planRecovery(db, soloScope("m3"), roadmap(LAST_DAY, null), [BAD] as never, "2026-11-30", "prog1");
+      expect(planned?.record ?? null).toBeNull();
+    });
+  });
+
   describe("today's data, with no ids anywhere", () => {
     it("reads, saves and generates under the legacy key exactly as before", async () => {
       await seedSolo("o1", { events: [DOUBLES] });
