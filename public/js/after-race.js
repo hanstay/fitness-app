@@ -168,8 +168,10 @@ export function renderPastEvents(container, view, pastEvents, { onRemove } = {})
 export function showPastResults(editor, pastDebriefs) {
   editor.querySelectorAll(".past-events .event-row").forEach((row) => {
     const result = pastResultFor({
+      id: row.keptFields.id,
       name: row.querySelector(".event-name").value,
-      date: row.querySelector(".event-date").value,
+      date: row.querySelector(".event-date").value || null,
+      endDate: row.keptFields.endDate,
     }, pastDebriefs);
     if (!result) return;
     const line = document.createElement("p");
