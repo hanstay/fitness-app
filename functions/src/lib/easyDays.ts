@@ -71,7 +71,7 @@ export function sameEasyDays(first: StoredEasyDays | null | undefined, second: S
   const a = usableEasyDays(first);
   const b = usableEasyDays(second);
   if (!a || !b) return !a && !b;
-  return easyRecordId(a) === easyRecordId(b) && a.weekdays.join() === b.weekdays.join();
+  return easyRecordId(a) === easyRecordId(b) && a.eventName === b.eventName && a.weekdays.join() === b.weekdays.join();
 }
 
 export function easyDaysChangeSummary(easy: Pick<StoredEasyDays, "eventName" | "window">): string {
