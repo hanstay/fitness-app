@@ -232,11 +232,16 @@ export function debriefLinks(state) {
 }
 
 const nameKey = (name) => String(name ?? "").trim().toLowerCase();
+const EVENT_ID = /^(?:\d{4}-\d{2}-\d{2}_[0-9a-f]{10}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const eventIdOf = (event) => typeof event?.id === "string" && EVENT_ID.test(event.id) ? event.id : null;
 
-/** An event's answered debrief from getAfterRace's pastDebriefs, matched by name and date. */
+/** An event's answered debrief from getAfterRace's pastDebriefs: by the event's id, else by name and date. */
 export function pastResultFor(event, pastDebriefs) {
-  const found = (pastDebriefs || []).find((d) =>
-    d.status === "answered" && d.date === event.date && nameKey(d.name) === nameKey(event.name));
+  const answered = (pastDebriefs || []).filter((d) => d.status === "answered");
+  const id = eventIdOf(event);
+  const date = event.date || event.endDate;
+  const found = (id && answered.find((d) => d.eventKey === id))
+    || answered.find((d) => d.date === date && nameKey(d.name) === nameKey(event.name));
   return found ? { finish: formatFinishTime(found.finishTimeMinutes), href: `debrief.html?event=${encodeURIComponent(found.eventKey)}` } : null;
 }
 
@@ -251,13 +256,15 @@ const LISTED_STATUSES = new Set(["answered", "didNotRace"]);
 const debriefHref = (key) => `debrief.html?event=${encodeURIComponent(key)}`;
 const matchKey = (date, name) => `${date}|${nameKey(name)}`;
 
-function debriefRow(d, event, eventIndex) {
+const shownEvent = (e) => ({ name: e.name, date: e.date ?? e.endDate, endDate: e.endDate ?? null });
+
+function debriefRow(d, event, eventIndex, shown = d) {
   const answered = d.status === "answered";
   return {
-    date: d.date,
+    date: shown.date,
     row: {
-      name: d.name,
-      dates: datesWithYear(d),
+      name: shown.name,
+      dates: datesWithYear(shown),
       finish: answered ? formatFinishTime(d.finishTimeMinutes ?? event?.finishTimeMinutes) : null,
       label: answered ? null : "Didn't race",
       href: answered ? debriefHref(d.eventKey) : null,
@@ -267,12 +274,12 @@ function debriefRow(d, event, eventIndex) {
 }
 
 function eventRow(e, eventIndex) {
-  const date = e.date ?? e.endDate;
+  const shown = shownEvent(e);
   return {
-    date,
+    date: shown.date,
     row: {
-      name: e.name,
-      dates: datesWithYear({ date, endDate: e.endDate }),
+      name: shown.name,
+      dates: datesWithYear(shown),
       finish: formatFinishTime(e.finishTimeMinutes),
       label: null,
       href: null,
@@ -283,26 +290,29 @@ function eventRow(e, eventIndex) {
 
 /**
  * Profile's Past events: listed debriefs plus the profile's past events, one row per race,
- * newest first. `eventIndex` is the row's place in `pastEvents`, or null for a debrief only.
+ * newest first. A debrief pairs with the event whose id is its key, else with an event of the
+ * same name and date. `eventIndex` is the row's place in `pastEvents`, or null for a debrief only.
  */
 export function pastEventRows(view, pastEvents) {
   const debriefs = (view?.pastDebriefs || []).filter((d) => LISTED_STATUSES.has(d.status));
   const events = (pastEvents || []).map((e, index) => ({ e, index })).filter(({ e }) => e?.date ?? e?.endDate);
-  const eventsByKey = new Map();
-  for (const item of events) {
-    const key = matchKey(item.e.date ?? item.e.endDate, item.e.name);
-    if (!eventsByKey.has(key)) eventsByKey.set(key, item);
-  }
-  const matched = new Set();
+  const taken = new Set();
+  const pair = (d, matches) => {
+    const item = events.find(({ e, index }) => !taken.has(index) && matches(e));
+    if (item) taken.add(item.index);
+    return [d, item];
+  };
+  const paired = (list) => new Map(list.filter(([, item]) => item));
+  const byId = paired(debriefs.map((d) => pair(d, (e) => eventIdOf(e) === d.eventKey)));
+  const byName = paired(debriefs.filter((d) => !byId.has(d))
+    .map((d) => pair(d, (e) => matchKey(e.date ?? e.endDate, e.name) === matchKey(d.date, d.name))));
   const fromDebriefs = debriefs.map((d) => {
-    const item = eventsByKey.get(matchKey(d.date, d.name));
-    if (item && !matched.has(item.index)) {
-      matched.add(item.index);
-      return debriefRow(d, item.e, item.index);
-    }
-    return debriefRow(d, null, null);
+    const own = byId.get(d);
+    if (own) return debriefRow(d, own.e, own.index, shownEvent(own.e));
+    const named = byName.get(d);
+    return named ? debriefRow(d, named.e, named.index) : debriefRow(d, null, null);
   });
-  const fromEvents = events.filter(({ index }) => !matched.has(index)).map(({ e, index }) => eventRow(e, index));
+  const fromEvents = events.filter(({ index }) => !taken.has(index)).map(({ e, index }) => eventRow(e, index));
   const all = [...fromDebriefs, ...fromEvents];
   if (!all.length) return null;
   const rows = all.sort((a, b) => b.date.localeCompare(a.date)).map((r) => r.row);
