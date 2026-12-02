@@ -56,6 +56,7 @@ async function debriefsEndingOn(db: Firestore, scope: DebriefScope, lastDay: str
 }
 
 async function debriefsOf(db: Firestore, scope: DebriefScope, key: string): Promise<DocumentSnapshot[]> {
+  if (!scope.memberUids.length) return [];
   return (await db.getAll(...scope.memberUids.map((m) => debriefRef(db, m, key)))).filter((d) => inScope(scope, d));
 }
 
