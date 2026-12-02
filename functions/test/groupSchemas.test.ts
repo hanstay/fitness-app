@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { programSchema, PROGRAM_SHARED_FIELDS, PROGRAM_INDIVIDUAL_FIELDS, groupEventInputSchema } from "../src/lib/schemas";
 import { groupDetailsInputSchema, groupDetailsInputSchemaFor, groupEventsSchemaFor } from "../src/generate/groupDetailsInput";
 
@@ -103,15 +103,45 @@ describe("groupDetailsInputSchemaFor and groupEventsSchemaFor take the caller's 
     expect(groupEventsSchemaFor("2026-12-01").safeParse(events).success).toBe(false);
   });
 
-  it("is the same as the default schema when given the UTC today", () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") });
-    try {
-      const events = [...upcoming(10), edge];
-      expect(groupDetailsInputSchemaFor("2026-12-01").safeParse(details(events)).success)
-        .toBe(groupDetailsInputSchema.safeParse(details(events)).success);
-    } finally {
-      vi.useRealTimers();
+  it("counts an event with no date as upcoming whatever today is", () => {
+    const undated = { name: "Someday race" };
+    for (const today of ["2026-12-01", "2030-01-01", "2099-12-31"]) {
+      expect(groupEventsSchemaFor(today).safeParse([...upcoming(10), undated]).success).toBe(false);
     }
+  });
+
+  it("accepts 50 events that are all past", () => {
+    const events = Array.from({ length: 50 }, (_, i) => ({ name: `Old ${i}`, date: "2020-01-01" }));
+    expect(groupEventsSchemaFor("2026-12-01").safeParse(events).success).toBe(true);
+  });
+
+  describe("against the default schema, which uses the UTC today", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const at = (iso: string) => vi.useFakeTimers({ toFake: ["Date"], now: new Date(iso) });
+    const accepts = (schema: { safeParse(v: unknown): { success: boolean } }, events: unknown[]) => schema.safeParse(details(events)).success;
+
+    it("both refuse when the edge event is today in UTC and in the given zone", () => {
+      at("2026-12-01T12:00:00Z");
+      const events = [...upcoming(10), edge];
+      expect(accepts(groupDetailsInputSchema, events)).toBe(false);
+      expect(accepts(groupDetailsInputSchemaFor("2026-12-01"), events)).toBe(false);
+    });
+
+    it("both accept when the edge event is past in UTC and still past in a western zone", () => {
+      at("2026-12-02T00:30:00Z");
+      const events = [...upcoming(10), { name: "Edge race", date: "2026-11-30" }];
+      expect(accepts(groupDetailsInputSchema, events)).toBe(true);
+      expect(accepts(groupDetailsInputSchemaFor("2026-12-01"), events)).toBe(true);
+    });
+
+    it("differ when the zone is a day behind UTC and the edge event falls between", () => {
+      at("2026-12-02T00:30:00Z");
+      const events = [...upcoming(10), edge];
+      expect(accepts(groupDetailsInputSchema, events)).toBe(true);
+      expect(accepts(groupDetailsInputSchemaFor("2026-12-01"), events)).toBe(false);
+    });
   });
 });
 

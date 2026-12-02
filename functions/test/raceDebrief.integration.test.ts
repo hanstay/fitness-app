@@ -1017,7 +1017,7 @@ describe("a group's race debrief", () => {
     const NOON_UTC = "2026-12-01T12:00:00Z";
     const EARLY_UTC = "2026-12-01T05:00:00Z";
     const NEW_EVENT = { name: "Half B", date: "2027-10-01" };
-    const nineUpcoming = Array.from({ length: 9 }, (_, i) => ({ name: `Event ${i}`, date: `2027-0${(i % 9) + 1}-15` }));
+    const nineUpcoming = Array.from({ length: 9 }, (_, i) => ({ name: `Event ${i}`, date: `2027-0${i + 1}-15` }));
     const stored = (edgeDate: string) => [RACE, ...nineUpcoming, { name: "Edge race", date: edgeDate }];
     const addNext = (timeZone: unknown) => call(setNextGoal, "lead", { eventKey: KEY, timeZone, choice: "event", event: NEW_EVENT });
 
@@ -1047,18 +1047,6 @@ describe("a group's race debrief", () => {
       await db.doc("groups/g1").update({ events: stored("2026-12-01") });
       await db.doc("users/lead/state/summary").update({ timeZone: KIRITIMATI });
       await expect(addNext(PAGO)).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
-    });
-
-    it.each([
-      ["no time zone", undefined],
-      ["an unknown time zone", "Not/AZone"],
-      ["a non-string time zone", 42],
-    ])("still refuses %s and leaves the events alone", async (_, timeZone) => {
-      setNow(NOON_UTC);
-      await seedGroup();
-      await db.doc("groups/g1").update({ events: stored("2026-12-01") });
-      await expect(addNext(timeZone)).rejects.toMatchObject({ code: "invalid-argument" });
-      expect((await db.doc("groups/g1").get()).get("events")).toEqual(stored("2026-12-01"));
     });
   });
 

@@ -41,6 +41,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+type StoredCase = { label: string; stored?: string; payload?: unknown; edgeDate: string; accepted: boolean };
+const storedCases: StoredCase[] = [
+  { label: "a stored Kiritimati zone and no payload zone counts as Kiritimati", stored: KIRITIMATI, edgeDate: "2026-12-01", accepted: true },
+  { label: "a stored Pago Pago zone and no payload zone counts as Pago Pago", stored: PAGO_PAGO, edgeDate: "2026-12-01", accepted: false },
+  { label: "the payload zone wins over a different stored zone (Kiritimati over Pago Pago)", stored: PAGO_PAGO, payload: KIRITIMATI, edgeDate: "2026-12-01", accepted: true },
+  { label: "the payload zone wins over a different stored zone (Pago Pago over Kiritimati)", stored: KIRITIMATI, payload: PAGO_PAGO, edgeDate: "2026-12-01", accepted: false },
+  { label: "an invalid payload zone falls back to the stored zone (Kiritimati)", stored: KIRITIMATI, payload: "Not/AZone", edgeDate: "2026-12-01", accepted: true },
+  { label: "an invalid payload zone falls back to the stored zone (Pago Pago)", stored: PAGO_PAGO, payload: "Not/AZone", edgeDate: "2026-12-01", accepted: false },
+  { label: "an invalid stored zone and no payload zone falls back to UTC", stored: "Not/AZone", edgeDate: "2026-12-01", accepted: false },
+  { label: "no stored zone and no payload zone falls back to UTC", edgeDate: "2026-12-01", accepted: false },
+];
+
 describe("createGroup upcoming-event limit", () => {
   beforeEach(async () => {
     await db.doc("users/lead/state/summary").set({ activeProgramSource: "personal" });
@@ -50,6 +62,19 @@ describe("createGroup upcoming-event limit", () => {
     vi.setSystemTime(new Date(now));
     const events = [...upcoming(10), { name: "Edge race", date: edgeDate }];
     const result = call(createGroup, "lead", details(events, timeZone === undefined ? {} : { timeZone }));
+    if (accepted) {
+      const { groupId } = await result as { groupId: string };
+      expect((await db.doc(`groups/${groupId}`).get()).get("events")).toHaveLength(11);
+    } else {
+      await expect(result).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
+    }
+  });
+
+  it.each(storedCases)("$label: accepted is $accepted", async ({ stored, payload, edgeDate, accepted }) => {
+    vi.setSystemTime(new Date(NOON_UTC));
+    if (stored !== undefined) await db.doc("users/lead/state/summary").update({ timeZone: stored });
+    const events = [...upcoming(10), { name: "Edge race", date: edgeDate }];
+    const result = call(createGroup, "lead", details(events, payload === undefined ? {} : { timeZone: payload }));
     if (accepted) {
       const { groupId } = await result as { groupId: string };
       expect((await db.doc(`groups/${groupId}`).get()).get("events")).toHaveLength(11);
@@ -91,6 +116,26 @@ describe("updateGroup upcoming-event limit", () => {
       await expect(result).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
       expect((await db.doc("groups/g1").get()).get("events")).toEqual([]);
     }
+  });
+
+  it.each(storedCases)("$label: accepted is $accepted", async ({ stored, payload, edgeDate, accepted }) => {
+    vi.setSystemTime(new Date(NOON_UTC));
+    if (stored !== undefined) await db.doc("users/lead/state/summary").update({ timeZone: stored });
+    const events = [...upcoming(10), { name: "Edge race", date: edgeDate }];
+    const result = call(updateGroup, "lead", details(events, payload === undefined ? {} : { timeZone: payload }));
+    if (accepted) {
+      await result;
+      expect((await db.doc("groups/g1").get()).get("events")).toHaveLength(11);
+    } else {
+      await expect(result).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
+      expect((await db.doc("groups/g1").get()).get("events")).toEqual([]);
+    }
+  });
+
+  it("does not store the time zone on the group", async () => {
+    vi.setSystemTime(new Date(NOON_UTC));
+    await call(updateGroup, "lead", details(upcoming(2), { timeZone: KIRITIMATI }));
+    expect((await db.doc("groups/g1").get()).data()).not.toHaveProperty("timeZone");
   });
 
   it("still updates a group with 10 upcoming events when the time zone is invalid", async () => {
