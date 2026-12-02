@@ -986,6 +986,176 @@ describe("pastEventRows", () => {
   });
 });
 
+describe("pastEventRows by event id", () => {
+  type Row = { name: string; dates: string; finish: string | null; label: string | null; href: string | null; eventIndex: number | null };
+  type Rows = { rows: Row[]; note: string | null } | null;
+  const pastEventRows = (v: unknown, events: unknown): Rows =>
+    (afterRaceViewModule as unknown as { pastEventRows: (view: unknown, events: unknown) => Rows }).pastEventRows(v, events);
+  const debriefOf = (over: Record<string, unknown> = {}) => ({
+    eventKey: "2026-10-12_aaaaaaaaaa", name: "City Doubles Race", date: "2026-10-12", endDate: null,
+    status: "answered", finishTimeMinutes: 118, ...over,
+  });
+  const eventOf = (over: Record<string, unknown> = {}) => ({ name: "City Doubles Race", date: "2026-10-12", ...over });
+  const ID_A = "3f1c2a9e-7b4d-4e0a-9c55-0d2f6a1b8e11";
+  const ID_B = "9a7e5d30-1c2b-4f68-8a14-6b3d0e2c7f22";
+  const HREF_A = `debrief.html?event=${ID_A}`;
+
+  it("keeps one row, showing the new name, for an event renamed after its debrief", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_A, name: "City Doubles Classic" })])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Classic", dates: "12 Oct 2026", finish: "1:58", label: null, href: HREF_A, eventIndex: 0 },
+    ]);
+  });
+
+  it("keeps one row, showing the new dates, for an event re-dated after its debrief", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_A, date: "2026-10-19" })])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Race", dates: "19 Oct 2026", finish: "1:58", label: null, href: HREF_A, eventIndex: 0 },
+    ]);
+  });
+
+  it("keeps one row for an event both renamed and re-dated, and for a Didn't race debrief", () => {
+    const answeredOut = pastEventRows(view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] }),
+      [eventOf({ id: ID_A, name: "Renamed", date: "2026-10-19" })])!.rows;
+    expect(answeredOut).toHaveLength(1);
+    expect(answeredOut[0]).toMatchObject({ name: "Renamed", dates: "19 Oct 2026", eventIndex: 0 });
+    const dnr = pastEventRows(view({ pastDebriefs: [debriefOf({ eventKey: ID_A, status: "didNotRace", finishTimeMinutes: null })] }),
+      [eventOf({ id: ID_A, name: "Renamed" })])!.rows;
+    expect(dnr).toEqual([
+      { name: "Renamed", dates: "12 Oct 2026", finish: null, label: "Didn't race", href: null, eventIndex: 0 },
+    ]);
+  });
+
+  it("matches an event that has only an endDate", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A, date: "2026-10-12" })] });
+    const byId = pastEventRows(v, [eventOf({ id: ID_A, date: null, endDate: "2026-10-12" })])!.rows;
+    expect(byId).toHaveLength(1);
+    expect(byId[0]).toMatchObject({ href: HREF_A, eventIndex: 0 });
+    const legacy = pastEventRows(view({ pastDebriefs: [debriefOf()] }), [eventOf({ date: null, endDate: "2026-10-12" })])!.rows;
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0]).toMatchObject({ href: "debrief.html?event=2026-10-12_aaaaaaaaaa", eventIndex: 0 });
+  });
+
+  it("gives one debrief row and one bare row to two events with the same name and date", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_B }), eventOf({ id: ID_A })])!;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.href !== null)).toMatchObject({ href: HREF_A, eventIndex: 1 });
+    expect(rows.find((r) => r.href === null)).toMatchObject({ eventIndex: 0 });
+  });
+
+  it("gives one debrief row and one bare row to two same-name events when neither has an id", () => {
+    const v = view({ pastDebriefs: [debriefOf()] });
+    const { rows } = pastEventRows(v, [eventOf(), eventOf()])!;
+    expect(rows.map((r) => [r.href !== null, r.eventIndex])).toEqual([[true, 0], [false, 1]]);
+  });
+
+  it("gives one row to a member event and a group event with the same name and date but different ids", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_B }), eventOf({ id: ID_A })])!;
+    expect(rows.filter((r) => r.href === HREF_A)).toHaveLength(1);
+    const personal = pastEventRows(v, [eventOf({ id: ID_B })])!.rows;
+    expect(personal).toEqual([
+      { name: "City Doubles Race", dates: "12 Oct 2026", finish: "1:58", label: null, href: HREF_A, eventIndex: 0 },
+    ]);
+  });
+
+  it("falls back to name and date for a debrief under a legacy key when the event now has an id", () => {
+    const v = view({ pastDebriefs: [debriefOf()] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_B })])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Race", dates: "12 Oct 2026", finish: "1:58", label: null, href: "debrief.html?event=2026-10-12_aaaaaaaaaa", eventIndex: 0 },
+    ]);
+  });
+
+  it("matches by id before a name match to a different event", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_B }), eventOf({ id: ID_A, name: "City Doubles Classic", date: "2026-10-19" })])!;
+    const withLink = rows.filter((r) => r.href !== null);
+    expect(withLink).toHaveLength(1);
+    expect(withLink[0]).toMatchObject({ name: "City Doubles Classic", eventIndex: 1 });
+    expect(rows.find((r) => r.eventIndex === 0)!.href).toBeNull();
+  });
+
+  it("never matches one debrief to two events", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_A }), eventOf({ id: ID_A }), eventOf({ id: ID_B })])!;
+    expect(rows).toHaveLength(3);
+    expect(rows.filter((r) => r.href !== null)).toHaveLength(1);
+  });
+
+  it("matches each of two debriefs to its own event by id", () => {
+    const v = view({ pastDebriefs: [
+      debriefOf({ eventKey: ID_A, name: "Old A", date: "2026-03-01" }),
+      debriefOf({ eventKey: ID_B, name: "Old B", date: "2026-04-01" }),
+    ] });
+    const { rows } = pastEventRows(v, [
+      eventOf({ id: ID_B, name: "New B", date: "2026-04-02" }),
+      eventOf({ id: ID_A, name: "New A", date: "2026-03-02" }),
+    ])!;
+    expect(rows.map((r) => [r.name, r.href, r.eventIndex])).toEqual([
+      ["New B", `debrief.html?event=${ID_B}`, 0],
+      ["New A", HREF_A, 1],
+    ]);
+  });
+
+  it("leaves debriefs without a matching event, and events without a debrief, as they are today", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: ID_A, name: "Gone Run", date: "2026-02-01" })] });
+    const { rows } = pastEventRows(v, [eventOf({ id: ID_B, name: "Other Run", date: "2026-09-01" })])!;
+    expect(rows.map((r) => [r.name, r.eventIndex, r.href === null])).toEqual([
+      ["Other Run", 0, true],
+      ["Gone Run", null, false],
+    ]);
+  });
+
+  it("still gives two rows to a renamed event with no id", () => {
+    const v = view({ pastDebriefs: [debriefOf()] });
+    expect(pastEventRows(v, [eventOf({ name: "City Doubles Classic" })])!.rows).toHaveLength(2);
+  });
+});
+
+describe("pastResultFor by event id", () => {
+  type Result = { finish: string | null; href: string } | null;
+  const pastResultFor = (event: unknown, debriefs: unknown): Result =>
+    (afterRaceViewModule as unknown as { pastResultFor: (e: unknown, d: unknown) => Result }).pastResultFor(event, debriefs);
+  const ID_A = "3f1c2a9e-7b4d-4e0a-9c55-0d2f6a1b8e11";
+  const ID_B = "9a7e5d30-1c2b-4f68-8a14-6b3d0e2c7f22";
+  const ID_SKIPPED = "4f1c2a9e-7b4d-4e0a-9c55-0d2f6a1b8e11";
+  const debriefs = [
+    { eventKey: ID_A, name: "City Doubles Race", date: "2026-10-12", status: "answered", finishTimeMinutes: 105 },
+    { eventKey: ID_B, name: "City Doubles Race", date: "2026-10-12", status: "answered", finishTimeMinutes: 90 },
+    { eventKey: "2026-06-01_bbbbbbbbbb", name: "City 10K", date: "2026-06-01", status: "answered", finishTimeMinutes: null },
+    { eventKey: ID_SKIPPED, name: "Skipped Run", date: "2026-05-01", status: "skipped", finishTimeMinutes: null },
+  ];
+
+  it("finds the debrief by id even after the event was renamed and re-dated", () => {
+    expect(pastResultFor({ id: ID_A, name: "City Doubles Classic", date: "2026-10-19" }, debriefs))
+      .toEqual({ finish: "1:45", href: `debrief.html?event=${ID_A}` });
+  });
+
+  it("prefers the id match over a name and date match to another debrief", () => {
+    expect(pastResultFor({ id: ID_B, name: "City Doubles Race", date: "2026-10-12" }, debriefs))
+      .toEqual({ finish: "1:30", href: `debrief.html?event=${ID_B}` });
+  });
+
+  it("falls back to name and date when the id matches no debrief", () => {
+    expect(pastResultFor({ id: "5b2d8c41-6e9f-4a37-b0c8-1e4f7a9d3c55", name: "City 10K", date: "2026-06-01" }, debriefs))
+      .toEqual({ finish: null, href: "debrief.html?event=2026-06-01_bbbbbbbbbb" });
+  });
+
+  it("matches an event with only an endDate by name and that date", () => {
+    expect(pastResultFor({ name: "City 10K", endDate: "2026-06-01" }, debriefs))
+      .toEqual({ finish: null, href: "debrief.html?event=2026-06-01_bbbbbbbbbb" });
+  });
+
+  it("finds nothing by id for a debrief that is not answered, or without debriefs", () => {
+    expect(pastResultFor({ id: ID_SKIPPED, name: "Else", date: "2026-01-01" }, debriefs)).toBeNull();
+    expect(pastResultFor({ id: ID_A, name: "City Doubles Classic", date: "2026-10-19" }, undefined)).toBeNull();
+  });
+});
+
 describe("debriefLinks", () => {
   type Link = { label: string; href: string };
   const debriefLinks = (state: unknown): Link[] =>
