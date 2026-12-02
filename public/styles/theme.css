@@ -245,8 +245,7 @@ button.item-card{width:100%; text-align:left; cursor:pointer; font-family:inheri
 .item-card.setup:hover{background:#fbdcdc}
 .item-card.setup .item-val{color:var(--accent-dark); font-size:1.3rem; line-height:1}
 .item-thumb{width:52px; height:52px; border-radius:10px; background:var(--bg-tint); flex:none; display:flex; align-items:center; justify-content:center; font-size:20px}
-.item-info{flex:1; min-width:0}
-#afterRace .item-info, .past-event-rows .item-info{display:flex; flex-direction:column}
+.item-info{flex:1; min-width:0; display:flex; flex-direction:column}
 .past-event-row{display:flex; gap:8px; align-items:center; margin:0 0 12px}
 .past-event-row .item-card{flex:1; min-width:0; margin:0}
 .past-event-row .event-remove{flex:0 0 auto}
