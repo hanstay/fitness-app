@@ -149,7 +149,7 @@ interface ListedDebrief {
 async function listedDebriefs(db: Firestore, uid: string): Promise<{ docs: ListedDebrief[]; more: boolean }> {
   const snap = await db.collection(`users/${uid}/raceDebriefs`)
     .orderBy("eventDate", "desc")
-    .select("eventKey", "eventName", "eventDate", "eventEndDate", "status", "answers.finishTimeMinutes")
+    .select("eventName", "eventDate", "eventEndDate", "status", "answers.finishTimeMinutes")
     .limit(LISTED_DEBRIEFS + 1)
     .get();
   return { docs: snap.docs.slice(0, LISTED_DEBRIEFS).map((d) => ({ id: d.id, data: d.data() })), more: snap.size > LISTED_DEBRIEFS };
@@ -452,8 +452,8 @@ export const getAfterRace = onCall(async (request) => {
     } : null,
     recoveryEnd: event ? recoveryEndIn(plan.roadmap, event) : null,
     nextGoal,
-    pastDebriefs: listed.docs.map((d) => d.data).filter((d) => d.status).map((d) => ({
-      eventKey: d.eventKey, name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null, status: d.status,
+    pastDebriefs: listed.docs.filter(({ data: d }) => d.status).map(({ id, data: d }) => ({
+      eventKey: id, name: d.eventName, date: d.eventDate, endDate: d.eventEndDate ?? null, status: d.status,
       finishTimeMinutes: d.answers?.finishTimeMinutes ?? null,
     })),
     moreDebriefs: listed.more,
