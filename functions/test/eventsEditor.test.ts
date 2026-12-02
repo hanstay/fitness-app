@@ -169,6 +169,15 @@ describe("when the browser cannot hash", () => {
     expect(await eventsWithIds(events)).toEqual(events);
   });
 
+  it("collectEvents still gives a valid uuid without crypto.randomUUID", () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: (a: Uint8Array) => real.getRandomValues(a), subtle: real.subtle });
+    const rows = [{ keptFields: {}, querySelector: (sel: string) => ({ ".event-name": { value: "A" }, ".event-date": { value: "2027-01-01" } } as Record<string, { value: string }>)[sel] }];
+    let out: Array<{ id: string }> = [];
+    expect(() => { out = collectEvents({ querySelectorAll: () => rows }); }).not.toThrow();
+    expect(out[0].id).toMatch(UUID);
+  });
+
   it("eventsWithIds stamps when hashing works", async () => {
     expect((await eventsWithIds(events)).map((e: { id: string }) => e.id)).toEqual(events.map((e) => nodeLegacyKey(e as never)));
   });

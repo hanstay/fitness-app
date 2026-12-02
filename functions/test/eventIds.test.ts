@@ -56,8 +56,7 @@ describe("without crypto.randomUUID or crypto.subtle", () => {
 
   it("withEventIds never gives a dated event a uuid in place of its legacy key", async () => {
     onlyRandomValues();
-    const out = await withEventIds([{ name: "Harbour 10K", date: "2026-03-01" }]).catch(() => null);
-    if (out) expect(out[0].id).not.toMatch(UUID);
+    await expect(withEventIds([{ name: "Harbour 10K", date: "2026-03-01" }])).rejects.toThrow();
   });
 
   it("withEventIds still stamps undated events and keeps stored ids", async () => {
