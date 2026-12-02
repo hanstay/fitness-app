@@ -6,23 +6,18 @@
 // is create -> add teammates -> generate, not one opaque action.
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { groupDetailsInputSchema } from "./groupDetailsInput";
+import { parseGroupDetails } from "./groupDetailsInput";
 import { assignEventIds } from "../lib/eventId";
 
 export const createGroup = onCall(async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
-
-  const parsed = groupDetailsInputSchema.safeParse(request.data);
-  if (!parsed.success) {
-    throw new HttpsError("invalid-argument", parsed.error.issues[0]?.message ?? "Invalid group details.");
-  }
-  const { name, goal, events, daysPerWeek, fixedSessions } = parsed.data;
 
   const db = getFirestore();
   const uid = request.auth.uid;
 
   const summaryRef = db.doc(`users/${uid}/state/summary`);
   const summarySnap = await summaryRef.get();
+  const { name, goal, events, daysPerWeek, fixedSessions } = parseGroupDetails(request.data, summarySnap.get("timeZone"));
   if (summarySnap.data()?.groupId) {
     throw new HttpsError("failed-precondition", "You're already in a group — leave it first.");
   }

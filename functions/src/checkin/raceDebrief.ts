@@ -28,7 +28,7 @@ import { localDate, validTimeZone } from "../lib/timeZone";
 import { isGenerationInFlight } from "../lib/staleGeneration";
 import { storedSessionDate } from "../lib/hevyAnalyzer";
 import { formatRecentLog, weeklySessionCounts } from "../lib/trainingLog";
-import { groupEventsSchema } from "../generate/groupDetailsInput";
+import { groupEventsSchemaFor } from "../generate/groupDetailsInput";
 import { ActivityDoc, formatActivityLine, toStrengthSessions } from "../generate/groundingData";
 
 const NOT_IN_PLAN = "This race isn't in your plan any more. Reload the page.";
@@ -554,7 +554,7 @@ async function recordNextGoal(db: Firestore, plan: Plan, event: AfterRaceEvent, 
       const before = (group.get("events") ?? []) as DatedEvent[];
       const events = withNewEvent(before, added, plan.planToday);
       if (events !== before) {
-        const valid = groupEventsSchema.safeParse(events);
+        const valid = groupEventsSchemaFor(plan.viewerToday).safeParse(events);
         if (!valid.success) throw new HttpsError("invalid-argument", valid.error.issues[0]?.message ?? "Check the event.");
         tx.update(groupRef, { events });
       }

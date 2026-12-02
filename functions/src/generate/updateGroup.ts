@@ -7,23 +7,18 @@
 // takes effect on that member's own next regen.
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
-import { groupDetailsInputSchema } from "./groupDetailsInput";
+import { parseGroupDetails } from "./groupDetailsInput";
 import { assignEventIds } from "../lib/eventId";
 import type { DatedEvent } from "../lib/eventReconciliation";
 
 export const updateGroup = onCall(async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
 
-  const parsed = groupDetailsInputSchema.safeParse(request.data);
-  if (!parsed.success) {
-    throw new HttpsError("invalid-argument", parsed.error.issues[0]?.message ?? "Invalid group details.");
-  }
-  const { name, goal, events, daysPerWeek, fixedSessions } = parsed.data;
-
   const db = getFirestore();
   const uid = request.auth.uid;
 
   const summarySnap = await db.doc(`users/${uid}/state/summary`).get();
+  const { name, goal, events, daysPerWeek, fixedSessions } = parseGroupDetails(request.data, summarySnap.get("timeZone"));
   const groupId = summarySnap.data()?.groupId;
   if (!groupId) throw new HttpsError("failed-precondition", "You're not in a group.");
 

@@ -1013,6 +1013,45 @@ describe("a group's race debrief", () => {
     expect((await db.doc(`groups/g1/afterRace/${KEY}`).get()).get("nextGoal")).toBeUndefined();
   });
 
+  describe("the upcoming-event limit in the caller's own zone", () => {
+    const NOON_UTC = "2026-12-01T12:00:00Z";
+    const EARLY_UTC = "2026-12-01T05:00:00Z";
+    const NEW_EVENT = { name: "Half B", date: "2027-10-01" };
+    const nineUpcoming = Array.from({ length: 9 }, (_, i) => ({ name: `Event ${i}`, date: `2027-0${i + 1}-15` }));
+    const stored = (edgeDate: string) => [RACE, ...nineUpcoming, { name: "Edge race", date: edgeDate }];
+    const addNext = (timeZone: unknown) => call(setNextGoal, "lead", { eventKey: KEY, timeZone, choice: "event", event: NEW_EVENT });
+
+    it.each([
+      ["Kiritimati is already on 2 December, so a 1 December event is past", NOON_UTC, "2026-12-01", KIRITIMATI, true],
+      ["Pago Pago is still on 1 December, so a 1 December event is upcoming", NOON_UTC, "2026-12-01", PAGO, false],
+      ["Pago Pago is still on 30 November, so a 30 November event is upcoming", EARLY_UTC, "2026-11-30", PAGO, false],
+      ["Kiritimati is on 1 December, so a 30 November event is past", EARLY_UTC, "2026-11-30", KIRITIMATI, true],
+      ["Singapore is on 1 December, so a 30 November event is past", EARLY_UTC, "2026-11-30", SG, true],
+    ])("%s", async (_, now, edgeDate, timeZone, accepted) => {
+      setNow(now);
+      await seedGroup();
+      await db.doc(`users/lead/raceDebriefs/${KEY}`).set({ eventName: RACE.name, eventDate: RACE.date, eventEndDate: null });
+      await db.doc("groups/g1").update({ events: stored(edgeDate) });
+      if (accepted) {
+        await addNext(timeZone);
+        expect((await db.doc("groups/g1").get()).get("events")).toHaveLength(12);
+      } else {
+        await expect(addNext(timeZone)).rejects.toMatchObject({ code: "invalid-argument", message: "At most 10 upcoming events." });
+        expect((await db.doc("groups/g1").get()).get("events")).toEqual(stored(edgeDate));
+      }
+    });
+
+    it("uses the zone sent with the request, not the leader's stored zone", async () => {
+      setNow(NOON_UTC);
+      await seedGroup();
+      await db.doc(`users/lead/raceDebriefs/${KEY}`).set({ eventName: RACE.name, eventDate: RACE.date, eventEndDate: null });
+      await db.doc("groups/g1").update({ events: stored("2026-12-01") });
+      await db.doc("users/lead/state/summary").update({ timeZone: PAGO });
+      await addNext(KIRITIMATI);
+      expect((await db.doc("groups/g1").get()).get("events")).toHaveLength(12);
+    });
+  });
+
   it("closes the card for everyone when the leader picks no event (edge 20)", async () => {
     await seedGroup();
     await call(setNextGoal, "lead", { eventKey: KEY, timeZone: PAGO, choice: "noEvent" });

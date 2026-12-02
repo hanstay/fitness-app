@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect } from "vitest";
 import { programSchema, PROGRAM_SHARED_FIELDS, PROGRAM_INDIVIDUAL_FIELDS, groupEventInputSchema } from "../src/lib/schemas";
-import { groupDetailsInputSchema } from "../src/generate/groupDetailsInput";
+import { groupDetailsInputSchemaFor, groupEventsSchemaFor } from "../src/generate/groupDetailsInput";
 
 describe("PROGRAM_SHARED_FIELDS / PROGRAM_INDIVIDUAL_FIELDS", () => {
   it("together cover exactly programSchema's keys, with no overlap", () => {
@@ -49,15 +49,8 @@ describe("groupEventInputSchema", () => {
   });
 });
 
-describe("groupDetailsInputSchema events caps", () => {
-  const NOW = new Date("2026-11-30T12:00:00Z");
-  beforeAll(() => {
-    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-  });
-  afterAll(() => {
-    vi.useRealTimers();
-  });
-
+describe("groupDetailsInputSchemaFor events caps", () => {
+  const TODAY = "2026-11-30";
   const upcoming = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Upcoming ${i}`, date: `2027-01-${String(i + 1).padStart(2, "0")}` }));
   const past = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Past ${i}`, date: `2025-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}` }));
   const details = (events: unknown[]) => ({ goal: "Train together", daysPerWeek: 4, events });
@@ -74,7 +67,45 @@ describe("groupDetailsInputSchema events caps", () => {
     ["10 upcoming and a multi-day event that ended yesterday", [...upcoming(10), { name: "Stage race", date: "2026-11-27", endDate: "2026-11-29" }], true],
     ["10 upcoming and an event today", [...upcoming(10), { name: "Today's race", date: "2026-11-30" }], false],
   ])("%s: accepted is %s", (_, events, accepted) => {
-    expect(groupDetailsInputSchema.safeParse(details(events)).success).toBe(accepted);
+    expect(groupDetailsInputSchemaFor(TODAY).safeParse(details(events)).success).toBe(accepted);
+  });
+});
+
+describe("groupDetailsInputSchemaFor and groupEventsSchemaFor take the caller's today", () => {
+  const upcoming = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Upcoming ${i}`, date: `2027-01-${String(i + 1).padStart(2, "0")}` }));
+  const details = (events: unknown[]) => ({ goal: "Train together", daysPerWeek: 4, events });
+  const edge = { name: "Edge race", date: "2026-12-01" };
+
+  it.each([
+    ["the edge event ended yesterday", "2026-12-02", true],
+    ["the edge event is today", "2026-12-01", false],
+    ["the edge event is tomorrow", "2026-11-30", false],
+  ])("10 upcoming plus one more: %s", (_, today, accepted) => {
+    expect(groupDetailsInputSchemaFor(today).safeParse(details([...upcoming(10), edge])).success).toBe(accepted);
+    expect(groupEventsSchemaFor(today).safeParse([...upcoming(10), edge]).success).toBe(accepted);
+  });
+
+  it("counts a multi-day event by its last day against the given today", () => {
+    const stage = { name: "Stage race", date: "2026-11-29", endDate: "2026-12-01" };
+    expect(groupEventsSchemaFor("2026-12-01").safeParse([...upcoming(10), stage]).success).toBe(false);
+    expect(groupEventsSchemaFor("2026-12-02").safeParse([...upcoming(10), stage]).success).toBe(true);
+  });
+
+  it("keeps the 50-event total cap whatever today is", () => {
+    const events = Array.from({ length: 51 }, (_, i) => ({ name: `Old ${i}`, date: "2020-01-01" }));
+    expect(groupEventsSchemaFor("2026-12-01").safeParse(events).success).toBe(false);
+  });
+
+  it("counts an event with no date as upcoming whatever today is", () => {
+    const undated = { name: "Someday race" };
+    for (const today of ["2026-12-01", "2030-01-01", "2099-12-31"]) {
+      expect(groupEventsSchemaFor(today).safeParse([...upcoming(10), undated]).success).toBe(false);
+    }
+  });
+
+  it("accepts 50 events that are all past", () => {
+    const events = Array.from({ length: 50 }, (_, i) => ({ name: `Old ${i}`, date: "2020-01-01" }));
+    expect(groupEventsSchemaFor("2026-12-01").safeParse(events).success).toBe(true);
   });
 });
 
@@ -115,7 +146,7 @@ describe("groupEventInputSchema with permanent event ids", () => {
       { name: "City Doubles Race", date: "2027-01-10", id: UUID },
       { name: "Alex's Birthday Run", date: "2027-02-10" },
     ];
-    const parsed = groupDetailsInputSchema.safeParse({ goal: "Train together", daysPerWeek: 4, events });
+    const parsed = groupDetailsInputSchemaFor("2026-12-01").safeParse({ goal: "Train together", daysPerWeek: 4, events });
     expect(parsed.success && parsed.data.events).toEqual(events);
   });
 });
