@@ -12,6 +12,7 @@ export interface DatedEvent {
   name: string;
   date?: string | null;
   endDate?: string | null;
+  id?: unknown;
 }
 
 export function lastDayOf(event: DatedEvent): string | null {
