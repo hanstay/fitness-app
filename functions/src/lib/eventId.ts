@@ -17,3 +17,8 @@ export function storedEventId(event: { id?: unknown }): string | null {
 export function eventIdOf(event: DatedEvent): string {
   return storedEventId(event) ?? legacyEventKey(event);
 }
+
+export function eventDocId(event: DatedEvent): string | null {
+  const id = eventIdOf(event);
+  return EVENT_ID.test(id) ? id : null;
+}

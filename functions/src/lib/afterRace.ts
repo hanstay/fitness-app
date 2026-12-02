@@ -4,7 +4,7 @@
 // the callables are in checkin/raceDebrief.ts.
 import { addDays, daysBetween, shortDate } from "./checkinFormat";
 import { DatedEvent, isPastEvent, lastDayOf } from "./eventReconciliation";
-import { eventIdOf, normalName, storedEventId } from "./eventId";
+import { eventDocId, eventIdOf, normalName, storedEventId } from "./eventId";
 import { RoadmapPhaseForDecision, passedEventToRecoverFrom, phaseDates } from "./programDecisions";
 import { MAX_RECOVERY_DAYS, RECOVERY_PHASE_NAME, daysBeforeNextEventLeadUp } from "./recovery";
 import type { RaceDebriefAnswers } from "./schemas";
@@ -70,10 +70,11 @@ export function findAfterRaceEvent(params: {
     const id = storedEventId(e);
     if (id && !currentById.has(id)) currentById.set(id, e);
   }
+  const keyed = (list: DatedEvent[]) => list.filter((e) => eventDocId(e));
   const candidates = [
-    ...recoveringFrom(roadmap, events, today),
-    ...history.flatMap((h) => recoveringFrom(h.roadmap, (h.events ?? []).filter((e) => !events.some((c) => sameEvent(e, c))), today)),
-    ...debriefed.map((e) => currentById.get(eventIdOf(e)) ?? e).filter((e) => isPastEvent(e, today)),
+    ...recoveringFrom(roadmap, keyed(events), today),
+    ...history.flatMap((h) => recoveringFrom(h.roadmap, keyed(h.events ?? []).filter((e) => !events.some((c) => sameEvent(e, c))), today)),
+    ...keyed(debriefed.map((e) => currentById.get(eventIdOf(e)) ?? e)).filter((e) => isPastEvent(e, today)),
   ];
   const oldest = addDays(today, -AFTER_RACE_WINDOW_DAYS);
   const latest = candidates

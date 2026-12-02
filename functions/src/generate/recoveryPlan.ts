@@ -8,7 +8,7 @@ import {
 } from "../lib/recovery";
 import { EasyDaysPlan, EasyWindow, StoredEasyDays, easyDaysPlan, easyWindow, sameEasyEvent } from "../lib/easyDays";
 import { firstRecovery } from "../lib/afterRace";
-import { eventIdOf } from "../lib/eventId";
+import { eventDocId } from "../lib/eventId";
 import { DebriefScope, RecordWrite, debriefAnswers, recoveryRecordWrite } from "./afterRaceInputs";
 
 type PlanEvent = DatedEvent & Pick<RecoveryEvent, "finishTimeMinutes">;
@@ -71,12 +71,12 @@ export async function planRecovery(
 ): Promise<FirstRecovery | null> {
   const passed = passedEventToRecoverFrom(roadmap, events, today);
   if (!passed) return null;
-  const key = eventIdOf(passed);
+  const key = eventDocId(passed);
   const [{ event, days: baseDays }, answers] = await Promise.all([
     recoveryAfter(db, scope.uid, passed, events, today),
-    debriefAnswers(db, scope, key),
+    key ? debriefAnswers(db, scope, key) : null,
   ]);
-  if (!answers) return { event, days: baseDays, record: null };
+  if (!key || !answers) return { event, days: baseDays, record: null };
   if (baseDays <= 0) return null;
   const lastDay = lastEventDay(event);
   const recovery = firstRecovery({ lastDay, baseDays, answers, today, events: events ?? [], programId });
