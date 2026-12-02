@@ -8,6 +8,8 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
 import { groupDetailsInputSchema } from "./groupDetailsInput";
+import { assignEventIds } from "../lib/eventId";
+import type { DatedEvent } from "../lib/eventReconciliation";
 
 export const updateGroup = onCall(async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
@@ -26,18 +28,20 @@ export const updateGroup = onCall(async (request) => {
   if (!groupId) throw new HttpsError("failed-precondition", "You're not in a group.");
 
   const groupRef = db.doc(`groups/${groupId}`);
-  const groupSnap = await groupRef.get();
-  if (!groupSnap.exists) throw new HttpsError("not-found", "Group not found.");
-  if (groupSnap.data()?.leaderUid !== uid) {
-    throw new HttpsError("permission-denied", "Only the group leader can edit group details.");
-  }
-
-  await groupRef.update({
-    name: name || null,
-    goal,
-    events: events ?? [],
-    daysPerWeek,
-    fixedSessions: fixedSessions ?? [],
+  await db.runTransaction(async (tx) => {
+    const groupSnap = await tx.get(groupRef);
+    if (!groupSnap.exists) throw new HttpsError("not-found", "Group not found.");
+    if (groupSnap.get("leaderUid") !== uid) {
+      throw new HttpsError("permission-denied", "Only the group leader can edit group details.");
+    }
+    const previous = (groupSnap.get("events") ?? []) as DatedEvent[];
+    tx.update(groupRef, {
+      name: name || null,
+      goal,
+      events: assignEventIds(events ?? [], previous),
+      daysPerWeek,
+      fixedSessions: fixedSessions ?? [],
+    });
   });
 
   return { updated: true };

@@ -21,7 +21,7 @@ import {
 } from "../lib/schemas";
 import { extractStructuredJson, MODEL, StructuredOutputError } from "../lib/claude";
 import { DatedEvent, lastDayOf } from "../lib/eventReconciliation";
-import { legacyEventKey } from "../lib/eventId";
+import { assignEventIds, legacyEventKey } from "../lib/eventId";
 import { RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { addDays, daysBetween } from "../lib/checkinFormat";
 import { localDate, validTimeZone } from "../lib/timeZone";
@@ -541,7 +541,7 @@ function withNewEvent(events: DatedEvent[], added: DatedEvent | null, today: str
   if (!added) return events;
   if ((lastDayOf(added) as string) < today) throw new HttpsError("invalid-argument", "Pick a date that's still ahead.");
   if (events.some((e) => legacyEventKey(e) === legacyEventKey(added))) return events;
-  return [...events, added];
+  return assignEventIds([...events, added], events);
 }
 
 async function recordNextGoal(db: Firestore, plan: Plan, event: AfterRaceEvent, input: NextGoalInput): Promise<DatedEvent[]> {
