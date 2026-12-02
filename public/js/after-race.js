@@ -1,10 +1,10 @@
 // The after-race cards on Today, Program and Check-in: the race banner or the
-// debrief link, and the next-goal card (js/after-race-view.js decides what they say), plus the
-// finish time and debrief link on past events in the events editor.
+// debrief link, and the next-goal card (js/after-race-view.js decides what they say), plus
+// Profile's Past events list and the debrief links on past events in the group events editor.
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
 import { functions } from "./firebase-init.js";
 import { showToast } from "./ui-messages.js";
-import { afterRaceCards, debriefCard, goalSaveFailure, nextGoalPastEvents, pastEventLine, pastResultFor, raceDebriefRows } from "./after-race-view.js";
+import { afterRaceCards, debriefCard, goalSaveFailure, nextGoalPastEvents, pastEventLine, pastResultFor, pastEventRows } from "./after-race-view.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -109,9 +109,10 @@ function bindSetGoal(container, card, rerender) {
 /**
  * Fills `container` with the banner (or debrief link) and next-goal card for the athlete's last
  * event, if any. `compact` (Program, Check-in) shows the goal card as a link to
- * the one on Today. Errors leave the container empty: the page works without it.
+ * the one on Today; `read` (Today) offers the written debrief. Errors leave the container
+ * empty: the page works without it.
  */
-export async function renderAfterRace(container, { compact = false } = {}) {
+export async function renderAfterRace(container, { compact = false, read = false } = {}) {
   const render = async () => {
     let view;
     try {
@@ -128,7 +129,7 @@ export async function renderAfterRace(container, { compact = false } = {}) {
             <span class="item-info"><span class="item-title">${esc(nextGoal.title)}</span><span class="item-meta">${esc(nextGoal.text)}</span></span>
             <span class="item-val" aria-hidden="true">→</span></a>`
           : setGoalHtml(nextGoal, view.pastDebriefs);
-    const debrief = debriefCard(view);
+    const debrief = debriefCard(view, { read });
     const raceHtml = banner ? bannerHtml(banner) : debrief ? debriefCardHtml(debrief) : "";
     container.innerHTML = raceHtml + goalHtml;
     if (nextGoal?.kind === "set" && !compact) bindSetGoal(container, nextGoal, render);
@@ -137,23 +138,30 @@ export async function renderAfterRace(container, { compact = false } = {}) {
   return render();
 }
 
-function raceDebriefRowHtml(row) {
+function pastEventRowHtml(row) {
   const meta = [row.dates, row.label].filter(Boolean).join(" · ");
   const info = `<span class="item-info"><span class="item-title">${esc(row.name)}</span><span class="item-meta">${esc(meta)}</span></span>`;
   const finish = row.finish ? `<span class="item-val">${esc(row.finish)}</span>` : "";
-  return row.href
+  const card = row.href
     ? `<a class="item-card" href="${esc(row.href)}">${info}${finish}<span class="item-val" aria-hidden="true">→</span></a>`
     : `<div class="item-card">${info}${finish}</div>`;
+  const remove = row.eventIndex == null ? ""
+    : `<button class="btn secondary event-remove" type="button" data-event-index="${row.eventIndex}" aria-label="Remove ${esc(row.name)}">✕</button>`;
+  return `<div class="past-event-row">${card}${remove}</div>`;
 }
 
-/** Fills `container` with the Race debriefs list from a getAfterRace view, or empties it when there is none. */
-export function renderRaceDebriefs(container, view) {
-  const list = raceDebriefRows(view);
-  container.innerHTML = list ? `<section aria-labelledby="raceDebriefsTitle">
-    <h2 id="raceDebriefsTitle"><span class="dot"></span>Race debriefs</h2>
-    <div class="race-debriefs">${list.rows.map(raceDebriefRowHtml).join("")}</div>
-    ${list.note ? `<p class="muted small" style="margin:0">${esc(list.note)}</p>` : ""}
-  </section>` : "";
+/**
+ * Fills `container` with Profile's Past events from a getAfterRace view (or null) and the
+ * profile's past events, and returns whether there was anything to list. `onRemove` gets the
+ * index in `pastEvents` of the row whose remove button was tapped.
+ */
+export function renderPastEvents(container, view, pastEvents, { onRemove } = {}) {
+  const list = pastEventRows(view, pastEvents);
+  container.innerHTML = list ? `<div class="past-event-rows">${list.rows.map(pastEventRowHtml).join("")}</div>
+    ${list.note ? `<p class="muted small" style="margin:0">${esc(list.note)}</p>` : ""}` : "";
+  container.querySelectorAll("[data-event-index]").forEach((btn) =>
+    btn.addEventListener("click", () => onRemove?.(Number(btn.dataset.eventIndex))));
+  return !!list;
 }
 
 /** Adds the finish time and a "See debrief" link under each past event in an events editor. */

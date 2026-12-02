@@ -76,6 +76,12 @@
       <div id="eventsEditor"></div>
     </fieldset>
 
+    <fieldset class="field-group" id="pastEvents" hidden>
+      <legend>Past events</legend>
+      <div id="pastEventsList"></div>
+      <p class="hint" id="pastEventsSaveHint" style="margin:0" hidden>Save changes to finish removing.</p>
+    </fieldset>
+
     <fieldset class="field-group">
       <legend>Goals &amp; constraints</legend>
       <div class="field"><label for="goal">Overall goal</label><textarea class="input" id="goal" placeholder="Your general focus — e.g. build strength while improving conditioning. Add specific races above."></textarea></div>
@@ -159,10 +165,10 @@
   import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
   import { db, functions } from "./js/firebase-init.js";
   import { requireOnboarded } from "./js/auth-guard.js";
-  import { renderEventsEditor, collectEvents } from "./js/events-editor.js";
+  import { renderEventsEditor, collectEvents, splitEvents, mergeEventsForSave, removePastEvent } from "./js/events-editor.js";
   import { renderCommitmentsEditor, collectCommitments } from "./js/commitments-editor.js";
   import { bindMessages } from "./js/ui-messages.js";
-  import { loadAfterRace, showPastResults } from "./js/after-race.js";
+  import { loadAfterRace, renderPastEvents } from "./js/after-race.js";
 
   const session = await requireOnboarded();
   if (!session) throw new Error("redirecting");
@@ -185,9 +191,26 @@
   setVal("training_experience_years", a.training_experience_years);
   setList("equipment", a.equipment);
   setVal("goal", a.goal); setVal("injuries_constraints", a.injuries_constraints);
-  renderEventsEditor(document.getElementById("eventsEditor"), a.events || []);
+  const eventsEditor = document.getElementById("eventsEditor");
+  const { upcoming, past } = splitEvents(a.events || []);
+  renderEventsEditor(eventsEditor, upcoming);
+  let keptPast = past;
+  let afterRaceView = null;
+  const pastEventsSection = document.getElementById("pastEvents");
+  const pastEventsSaveHint = document.getElementById("pastEventsSaveHint");
+  const showPastEvents = () => {
+    const listed = renderPastEvents(document.getElementById("pastEventsList"), afterRaceView, keptPast, {
+      onRemove: (index) => {
+        keptPast = removePastEvent(keptPast, index);
+        pastEventsSaveHint.hidden = false;
+        showPastEvents();
+      },
+    });
+    pastEventsSection.hidden = !listed && pastEventsSaveHint.hidden;
+  };
+  showPastEvents();
   loadAfterRace()
-    .then((view) => showPastResults(document.getElementById("eventsEditor"), view.pastDebriefs))
+    .then((view) => { afterRaceView = view; showPastEvents(); })
     .catch((err) => console.error("[profile] couldn't load past results", err));
   renderCommitmentsEditor(document.getElementById("commitmentsEditor"), a.fixed_sessions || []);
   setVal("sleep_hours", a.recovery?.sleep_hours); setVal("sleep_quality", a.recovery?.sleep_quality);
@@ -223,7 +246,7 @@
           training_experience_years: numOrNull("training_experience_years"),
           injuries_constraints: document.getElementById("injuries_constraints").value.trim().slice(0, 2000),
           goal: document.getElementById("goal").value.trim().slice(0, 1000),
-          events: collectEvents(document.getElementById("eventsEditor")),
+          events: mergeEventsForSave(collectEvents(eventsEditor), keptPast),
           fixed_sessions: collectCommitments(document.getElementById("commitmentsEditor")),
           recovery: {
             sleep_hours: numOrNull("sleep_hours"),
@@ -244,6 +267,8 @@
         },
       });
       showSuccess("Changes saved.");
+      pastEventsSaveHint.hidden = true;
+      showPastEvents();
       btn.classList.add("ok");
       btn.textContent = "Saved ✓";
       setTimeout(() => { btn.classList.remove("ok"); btn.textContent = "Save changes"; btn.disabled = false; }, 1800);
