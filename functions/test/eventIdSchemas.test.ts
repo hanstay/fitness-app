@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   programSchema, programJsonSchema, programOverviewJsonSchema, saveRaceDebriefInputSchema, raceDebriefRequestSchema, nextGoalInputSchema,
+  programOverviewSchema, groupProgramOutputSchema,
 } from "../src/lib/schemas";
+import { FIXTURES } from "./fixtures/llmFixtures";
 
 const UUID = "3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b";
 const LEGACY = "2026-11-29_ce4dabbbc4";
@@ -27,6 +29,26 @@ describe("a program's events keep their id through the zod parse (edge 20)", () 
 
   it.each(["a/b/c", "../x", "", 123, UUID.toUpperCase(), `${UUID}\n`, "a".repeat(300)])("rejects the id %j", (id) => {
     expect(events.safeParse([{ ...event, id }]).success).toBe(false);
+  });
+});
+
+describe("the model's own program output", () => {
+  const validators = [
+    ["the program overview", programOverviewSchema, "record_program_overview"],
+    ["the group program", groupProgramOutputSchema, "record_group_program"],
+  ] as const;
+
+  describe.each(validators)("%s", (_, schema, tool) => {
+    const withEventId = (id: unknown) => {
+      const payload = structuredClone(FIXTURES[tool]) as { events: object[] };
+      return { ...payload, events: payload.events.map((e) => ({ ...e, id })) };
+    };
+
+    it.each(["a/b/c", "", 123, UUID.toUpperCase(), UUID, LEGACY])("parses an event carrying the id %j and drops it", (id) => {
+      const parsed = schema.safeParse(withEventId(id));
+      expect(parsed.success).toBe(true);
+      for (const e of parsed.success ? parsed.data.events : []) expect(e).not.toHaveProperty("id");
+    });
   });
 });
 
