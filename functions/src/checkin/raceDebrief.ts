@@ -21,7 +21,7 @@ import {
 } from "../lib/schemas";
 import { extractStructuredJson, MODEL, StructuredOutputError } from "../lib/claude";
 import { DatedEvent, lastDayOf } from "../lib/eventReconciliation";
-import { EVENT_ID, legacyEventKey } from "../lib/eventId";
+import { legacyEventKey } from "../lib/eventId";
 import { RoadmapPhaseForDecision } from "../lib/programDecisions";
 import { addDays, daysBetween } from "../lib/checkinFormat";
 import { localDate, validTimeZone } from "../lib/timeZone";
@@ -155,10 +155,8 @@ async function listedDebriefs(db: Firestore, uid: string): Promise<{ docs: Liste
   return { docs: snap.docs.slice(0, LISTED_DEBRIEFS).map((d) => ({ id: d.id, data: d.data() })), more: snap.size > LISTED_DEBRIEFS };
 }
 
-function debriefEvent({ id, data }: ListedDebrief): DatedEvent {
-  const event = { name: data.eventName, date: data.eventDate, endDate: data.eventEndDate ?? null };
-  return EVENT_ID.test(id) ? { ...event, id } : event;
-}
+const debriefEvent = ({ id, data }: ListedDebrief): DatedEvent =>
+  ({ id, name: data.eventName, date: data.eventDate, endDate: data.eventEndDate ?? null });
 
 async function findEvent(db: Firestore, plan: Plan, debriefs: ListedDebrief[]): Promise<AfterRaceEvent | null> {
   return findAfterRaceEvent({
