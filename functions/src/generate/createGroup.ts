@@ -7,6 +7,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { groupDetailsInputSchema } from "./groupDetailsInput";
+import { assignEventIds } from "../lib/eventId";
 
 export const createGroup = onCall(async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
@@ -31,7 +32,7 @@ export const createGroup = onCall(async (request) => {
   batch.set(groupRef, {
     name: name || null,
     goal,
-    events: events ?? [],
+    events: assignEventIds(events ?? [], []),
     daysPerWeek,
     fixedSessions: fixedSessions ?? [],
     leaderUid: uid,
