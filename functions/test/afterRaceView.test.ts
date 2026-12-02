@@ -412,8 +412,8 @@ describe("debriefWriteFailure", () => {
 });
 
 type DebriefCard = { kind: "write" | "read"; text: string; href: string } | null;
-const debriefCard = (afterRace: unknown): DebriefCard =>
-  (afterRaceViewModule as unknown as { debriefCard: (a: unknown) => DebriefCard }).debriefCard(afterRace);
+const debriefCard = (afterRace: unknown, options?: { read?: boolean }): DebriefCard =>
+  (afterRaceViewModule as unknown as { debriefCard: (a: unknown, o?: { read?: boolean }) => DebriefCard }).debriefCard(afterRace, options);
 
 const SECTIONS = { result: "Alex finished City Doubles Race in 1:45.", wentWell: "Steady pacing.", limitedYou: null, leadUp: "Consistent weeks." };
 const answered = (over: Record<string, unknown> = {}) => ({
@@ -426,9 +426,11 @@ const answered = (over: Record<string, unknown> = {}) => ({
 });
 const written = (over: Record<string, unknown> = {}) => answered({ sections: SECTIONS, pending: false, ...over });
 
+const readCard = (v: unknown) => debriefCard(v, { read: true });
+
 describe("debriefCard", () => {
   it("offers to write a debrief whose answers are saved but not written", () => {
-    expect(debriefCard(view({ debrief: answered() }))).toEqual({
+    expect(readCard(view({ debrief: answered() }))).toEqual({
       kind: "write",
       text: "Your race debrief is ready to write",
       href: "debrief.html",
@@ -436,7 +438,7 @@ describe("debriefCard", () => {
   });
 
   it("offers to read a written debrief during recovery", () => {
-    expect(debriefCard(view({ debrief: written() }))).toEqual({
+    expect(readCard(view({ debrief: written() }))).toEqual({
       kind: "read",
       text: "Read your race debrief",
       href: "debrief.html",
@@ -444,8 +446,8 @@ describe("debriefCard", () => {
   });
 
   it("links without an event key, as debrief.html shows the current event", () => {
-    expect(debriefCard(view({ debrief: written() }))?.href).not.toContain("?");
-    expect(debriefCard(view({ debrief: answered() }))?.href).not.toContain("?");
+    expect(readCard(view({ debrief: written() }))?.href).not.toContain("?");
+    expect(readCard(view({ debrief: answered() }))?.href).not.toContain("?");
   });
 
   describe("read window with a recovery end", () => {
@@ -456,19 +458,19 @@ describe("debriefCard", () => {
       ["inside the 7-day fallback but past recovery", "2026-12-06", null],
       ["long after recovery", "2027-01-15", null],
     ])("recovery ending 3 Dec, %s", (_label, today, kind) => {
-      const card = debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-03" }));
+      const card = readCard(view({ today, debrief: written(), recoveryEnd: "2026-12-03" }));
       expect(card?.kind ?? null).toBe(kind);
     });
 
     it("shows through a long recovery, past the 7-day fallback", () => {
-      const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2026-12-20" }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ today, debrief: written(), recoveryEnd: "2026-12-20" }))?.kind ?? null;
       expect(at("2026-12-15")).toBe("read");
       expect(at("2026-12-20")).toBe("read");
       expect(at("2026-12-21")).toBeNull();
     });
 
     it("stops 21 days after the event's last day even if recovery runs on", () => {
-      const at = (today: string) => debriefCard(view({ today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
       expect(at("2026-12-20")).toBe("read");
       expect(at("2026-12-21")).toBeNull();
       expect(at("2027-01-10")).toBeNull();
@@ -476,13 +478,13 @@ describe("debriefCard", () => {
 
     it("caps from the last day of a multi-day event", () => {
       const event = { ...RACE, date: "2026-11-28", endDate: "2026-11-30" };
-      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ event, today, debrief: written(), recoveryEnd: "2027-02-01" }))?.kind ?? null;
       expect(at("2026-12-21")).toBe("read");
       expect(at("2026-12-22")).toBeNull();
     });
 
     it("keeps offering to write after recovery ends when sections are missing", () => {
-      expect(debriefCard(view({ today: "2026-12-10", debrief: answered(), recoveryEnd: "2026-12-03" }))?.kind).toBe("write");
+      expect(readCard(view({ today: "2026-12-10", debrief: answered(), recoveryEnd: "2026-12-03" }))?.kind).toBe("write");
     });
 
     it("offers to write for as long as the server still finds the event", () => {
@@ -490,7 +492,7 @@ describe("debriefCard", () => {
     });
 
     it("does not offer to write more than 60 days after the event", () => {
-      const at = (today: string) => debriefCard(view({ today, debrief: answered(), recoveryEnd: null }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ today, debrief: answered(), recoveryEnd: null }))?.kind ?? null;
       expect(at("2027-01-28")).toBe("write");
       expect(at("2027-01-29")).toBeNull();
     });
@@ -502,25 +504,25 @@ describe("debriefCard", () => {
       ["7 days after the event", "2026-12-06", "read"],
       ["8 days after the event", "2026-12-07", null],
     ])("single-day event, %s", (_label, today, kind) => {
-      expect((debriefCard(view({ today, debrief: written(), recoveryEnd: null }))?.kind) ?? null).toBe(kind);
+      expect((readCard(view({ today, debrief: written(), recoveryEnd: null }))?.kind) ?? null).toBe(kind);
     });
 
     it("counts from the last day of a multi-day event", () => {
       const event = { ...RACE, date: "2026-11-28", endDate: "2026-11-30" };
-      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
       expect(at("2026-12-07")).toBe("read");
       expect(at("2026-12-08")).toBeNull();
     });
 
     it("counts across a month and year boundary", () => {
       const event = { ...RACE, date: "2026-12-28", endDate: null };
-      const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
+      const at = (today: string) => readCard(view({ event, today, debrief: written(), recoveryEnd: null }))?.kind ?? null;
       expect(at("2027-01-04")).toBe("read");
       expect(at("2027-01-05")).toBeNull();
     });
 
     it("reappears when recovery leaves the roadmap, until 7 days after the event", () => {
-      const at = (today: string, recoveryEnd: string | null) => debriefCard(view({ today, debrief: written(), recoveryEnd }))?.kind ?? null;
+      const at = (today: string, recoveryEnd: string | null) => readCard(view({ today, debrief: written(), recoveryEnd }))?.kind ?? null;
       expect(at("2026-12-05", "2026-12-03")).toBeNull();
       expect(at("2026-12-05", null)).toBe("read");
     });
@@ -528,49 +530,49 @@ describe("debriefCard", () => {
 
   it("goes by the user's local today, far from the machine clock", () => {
     const event = { ...RACE, key: "2030-03-10_abcdef1234", date: "2030-03-10" };
-    const at = (today: string) => debriefCard(view({ event, today, debrief: written(), recoveryEnd: "2030-03-16" }))?.kind ?? null;
+    const at = (today: string) => readCard(view({ event, today, debrief: written(), recoveryEnd: "2030-03-16" }))?.kind ?? null;
     expect(at("2030-03-16")).toBe("read");
     expect(at("2030-03-17")).toBeNull();
   });
 
   it("goes from write to read for a didn't-finish answer", () => {
     const answers = { outcome: "didNotFinish", finishTimeMinutes: null, heldBack: null, body: "hurts", next: "takeBreak" };
-    expect(debriefCard(view({ debrief: answered({ answers }) }))?.kind).toBe("write");
-    expect(debriefCard(view({ debrief: written({ answers }) }))?.kind).toBe("read");
+    expect(readCard(view({ debrief: answered({ answers }) }))?.kind).toBe("write");
+    expect(readCard(view({ debrief: written({ answers }) }))?.kind).toBe("read");
   });
 
   it("shows a member their card while the group's next goal is waiting", () => {
     const nextGoal = { show: false, waiting: true, myPick: "keepFit" };
-    expect(debriefCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: written() }))?.kind).toBe("read");
-    expect(debriefCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: answered() }))?.kind).toBe("write");
+    expect(readCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: written() }))?.kind).toBe("read");
+    expect(readCard(view({ role: "member", leaderName: "Sam", nextGoal, debrief: answered() }))?.kind).toBe("write");
   });
 
   it.each([
     ["skipped", null],
     ["didNotRace", { outcome: "didNotRace", finishTimeMinutes: null, heldBack: null, body: "fresh", next: "keepFit" }],
   ])("shows nothing for a %s debrief", (status, answers) => {
-    expect(debriefCard(view({ debrief: { status, answers, sections: null, nextLine: null, pending: false } }))).toBeNull();
+    expect(readCard(view({ debrief: { status, answers, sections: null, nextLine: null, pending: false } }))).toBeNull();
   });
 
   it("shows nothing while the how-did-it-go banner shows", () => {
-    expect(debriefCard(view({ banner: { kind: "howDidItGo", sources: [] }, debrief: null }))).toBeNull();
+    expect(readCard(view({ banner: { kind: "howDidItGo", sources: [] }, debrief: null }))).toBeNull();
   });
 
   it("shows nothing while the done banner shows", () => {
-    expect(debriefCard(view({ banner: { kind: "done", sources: ["Strava"] }, debrief: null }))).toBeNull();
+    expect(readCard(view({ banner: { kind: "done", sources: ["Strava"] }, debrief: null }))).toBeNull();
   });
 
   it("shows nothing when a banner shows even alongside a debrief", () => {
-    expect(debriefCard(view({ banner: { kind: "done", sources: [] }, debrief: written() }))).toBeNull();
+    expect(readCard(view({ banner: { kind: "done", sources: [] }, debrief: written() }))).toBeNull();
   });
 
   it("shows nothing when there is no event", () => {
-    expect(debriefCard(view({ event: null, debrief: null }))).toBeNull();
-    expect(debriefCard(view({ event: null, debrief: written() }))).toBeNull();
+    expect(readCard(view({ event: null, debrief: null }))).toBeNull();
+    expect(readCard(view({ event: null, debrief: written() }))).toBeNull();
   });
 
   it("shows nothing when there is no debrief", () => {
-    expect(debriefCard(view({ debrief: null }))).toBeNull();
+    expect(readCard(view({ debrief: null }))).toBeNull();
   });
 
   it("shows nothing for no result at all", () => {
@@ -580,33 +582,82 @@ describe("debriefCard", () => {
 
   describe("group members", () => {
     it("shows nothing when the member has no debrief of their own", () => {
-      expect(debriefCard(view({ role: "member", debrief: null, leaderName: "Sam" }))).toBeNull();
+      expect(readCard(view({ role: "member", debrief: null, leaderName: "Sam" }))).toBeNull();
     });
 
     it("shows the write card for a member whose own answers are saved", () => {
-      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: answered() }))?.kind).toBe("write");
+      expect(readCard(view({ role: "member", leaderName: "Sam", debrief: answered() }))?.kind).toBe("write");
     });
 
     it("shows the read card for a member whose own debrief is written", () => {
-      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: written() }))?.kind).toBe("read");
+      expect(readCard(view({ role: "member", leaderName: "Sam", debrief: written() }))?.kind).toBe("read");
     });
 
     it("shows nothing for a member who skipped", () => {
-      expect(debriefCard(view({ role: "member", leaderName: "Sam", debrief: { status: "skipped", answers: null, sections: null, nextLine: null, pending: false } }))).toBeNull();
+      expect(readCard(view({ role: "member", leaderName: "Sam", debrief: { status: "skipped", answers: null, sections: null, nextLine: null, pending: false } }))).toBeNull();
     });
   });
 
   it("works the same for leaders and solo athletes", () => {
     for (const role of ["leader", "solo"]) {
-      expect(debriefCard(view({ role, debrief: written() }))?.kind).toBe("read");
+      expect(readCard(view({ role, debrief: written() }))?.kind).toBe("read");
     }
   });
 
   it("never blames the user in its copy", () => {
-    const texts = [debriefCard(view({ debrief: answered() })), debriefCard(view({ debrief: written() }))].map((c) => c?.text ?? "");
+    const texts = [readCard(view({ debrief: answered() })), readCard(view({ debrief: written() }))].map((c) => c?.text ?? "");
     for (const text of texts) {
       expect(text).not.toMatch(/\b(you (forgot|missed|didn't|haven't|failed)|still|overdue|late|yet)\b/i);
     }
+  });
+});
+
+describe("debriefCard read option", () => {
+  it("hides the read card by default, even inside the read window", () => {
+    expect(debriefCard(view({ debrief: written() }))).toBeNull();
+    expect(debriefCard(view({ debrief: written() }), {})).toBeNull();
+    expect(debriefCard(view({ debrief: written() }), { read: false })).toBeNull();
+  });
+
+  it("shows the read card when read is true", () => {
+    expect(debriefCard(view({ debrief: written() }), { read: true })).toEqual({
+      kind: "read",
+      text: "Read your race debrief",
+      href: "debrief.html",
+    });
+  });
+
+  it("still ends the read card with the read window when read is true", () => {
+    expect(debriefCard(view({ today: "2026-12-04", debrief: written(), recoveryEnd: "2026-12-03" }), { read: true })).toBeNull();
+  });
+
+  it.each([{}, { read: false }, { read: true }])("leaves the write card alone with %j", (options) => {
+    expect(debriefCard(view({ debrief: answered() }), options)).toEqual({
+      kind: "write",
+      text: "Your race debrief is ready to write",
+      href: "debrief.html",
+    });
+    expect(debriefCard(view({ today: "2027-01-28", debrief: answered(), recoveryEnd: null }), options)?.kind).toBe("write");
+    expect(debriefCard(view({ today: "2027-01-29", debrief: answered(), recoveryEnd: null }), options)).toBeNull();
+  });
+
+  it.each([{}, { read: false }, { read: true }])("shows no card while a banner shows, with %j", (options) => {
+    expect(debriefCard(view({ banner: { kind: "howDidItGo", sources: [] }, debrief: null }), options)).toBeNull();
+    expect(debriefCard(view({ banner: { kind: "done", sources: [] }, debrief: written() }), options)).toBeNull();
+    expect(debriefCard(view({ banner: { kind: "done", sources: [] }, debrief: answered() }), options)).toBeNull();
+  });
+
+  it("hides a member's read card by default and shows it when read is true", () => {
+    const member = view({ role: "member", leaderName: "Sam", nextGoal: { show: false, waiting: true, myPick: "keepFit" }, debrief: written() });
+    expect(debriefCard(member)).toBeNull();
+    expect(debriefCard(member, { read: true })?.kind).toBe("read");
+  });
+
+  it("does not change the view it is given", () => {
+    const v = view({ debrief: written() });
+    const copy = structuredClone(v);
+    debriefCard(v, { read: true });
+    expect(v).toEqual(copy);
   });
 });
 
@@ -803,5 +854,210 @@ describe("datesWithYear for a past debrief's subtitle", () => {
     expect(withYear({ date: "2026-12-05", endDate: "2026-12-07" })).toBe("5 – 7 Dec 2026");
     expect(withYear({ date: "2025-10-30", endDate: "2025-11-01" })).toBe("30 Oct – 1 Nov 2025");
     expect(withYear({ date: "2025-12-30", endDate: "2026-01-02" })).toBe("30 Dec 2025 – 2 Jan 2026");
+  });
+});
+
+describe("pastEventRows", () => {
+  type Row = { name: string; dates: string; finish: string | null; label: string | null; href: string | null; eventIndex: number | null };
+  type Rows = { rows: Row[]; note: string | null } | null;
+  type ProfileEvent = { name: string; date: string | null; endDate?: string; finishTimeMinutes?: number };
+  const pastEventRows = (v: unknown, events: unknown): Rows =>
+    (afterRaceViewModule as unknown as { pastEventRows: (view: unknown, events: unknown) => Rows }).pastEventRows(v, events);
+  const debriefOf = (over: Record<string, unknown> = {}) => ({
+    eventKey: "2026-10-12_aaaaaaaaaa", name: "City Doubles Race", date: "2026-10-12", endDate: null,
+    status: "answered", finishTimeMinutes: 118, ...over,
+  });
+  const eventOf = (over: Partial<ProfileEvent> = {}): ProfileEvent => ({ name: "City Doubles Race", date: "2026-10-12", ...over });
+  const names = (r: Rows) => r!.rows.map((x) => x.name);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is a function of the view module", () => {
+    expect(typeof (afterRaceViewModule as Record<string, unknown>).pastEventRows).toBe("function");
+  });
+
+  it("is null with no debriefs and no past events", () => {
+    expect(pastEventRows(view({ pastDebriefs: [] }), [])).toBeNull();
+    expect(pastEventRows(view({ pastDebriefs: undefined }), undefined)).toBeNull();
+    expect(pastEventRows(null, null)).toBeNull();
+    expect(pastEventRows(undefined, undefined)).toBeNull();
+  });
+
+  it("is null with only skipped or status-less debriefs and no past events", () => {
+    expect(pastEventRows(view({ pastDebriefs: [debriefOf({ status: "skipped" }), debriefOf({ eventKey: "k", status: null })], moreDebriefs: true }), [])).toBeNull();
+  });
+
+  it("builds an answered debrief row with a link, finish time and no remove control", () => {
+    expect(pastEventRows(view({ pastDebriefs: [debriefOf()] }), [])).toEqual({
+      rows: [{ name: "City Doubles Race", dates: "12 Oct 2026", finish: "1:58", label: null, href: "debrief.html?event=2026-10-12_aaaaaaaaaa", eventIndex: null }],
+      note: null,
+    });
+  });
+
+  it("leaves the finish out when an answered debrief has none, keeping the link", () => {
+    const [row] = pastEventRows(view({ pastDebriefs: [debriefOf({ finishTimeMinutes: null })] }), [])!.rows;
+    expect(row.finish).toBeNull();
+    expect(row.href).not.toBeNull();
+  });
+
+  it("shows a race not run as Didn't race, with no link and no finish", () => {
+    const [row] = pastEventRows(view({ pastDebriefs: [debriefOf({ status: "didNotRace", finishTimeMinutes: null })] }), [])!.rows;
+    expect(row).toEqual({ name: "City Doubles Race", dates: "12 Oct 2026", finish: null, label: "Didn't race", href: null, eventIndex: null });
+  });
+
+  it("skips skipped debriefs but still lists past events from the profile", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: "k1", name: "Skipped Run", status: "skipped" }), debriefOf({ eventKey: "k2", name: "Trail 50" })] });
+    const out = pastEventRows(v, [eventOf({ name: "Skipped Run", date: "2026-10-12" })]);
+    expect(names(out)).toEqual(["Trail 50", "Skipped Run"]);
+    expect(out!.rows[1]).toMatchObject({ href: null, label: null, eventIndex: 0 });
+  });
+
+  it("gives one row, with the debrief link and a remove control, to a race in both lists", () => {
+    const { rows } = pastEventRows(view({ pastDebriefs: [debriefOf()] }), [eventOf()])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Race", dates: "12 Oct 2026", finish: "1:58", label: null, href: "debrief.html?event=2026-10-12_aaaaaaaaaa", eventIndex: 0 },
+    ]);
+  });
+
+  it("matches a race in both lists whatever the name's case and spacing", () => {
+    const { rows } = pastEventRows(view({ pastDebriefs: [debriefOf()] }), [eventOf({ name: "  city DOUBLES race " })])!;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].href).not.toBeNull();
+    expect(rows[0].eventIndex).toBe(0);
+  });
+
+  it("gives a Didn't race debrief matching a profile event one row, still with no link, with a remove control", () => {
+    const { rows } = pastEventRows(view({ pastDebriefs: [debriefOf({ status: "didNotRace", finishTimeMinutes: null })] }), [eventOf()])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Race", dates: "12 Oct 2026", finish: null, label: "Didn't race", href: null, eventIndex: 0 },
+    ]);
+  });
+
+  it("keeps a debrief whose race was removed from the events list, with no remove control", () => {
+    const { rows } = pastEventRows(view({ pastDebriefs: [debriefOf()] }), [eventOf({ name: "Other Run", date: "2026-09-01" })])!;
+    expect(rows.map((r) => [r.name, r.eventIndex, r.href === null])).toEqual([
+      ["City Doubles Race", null, false],
+      ["Other Run", 0, true],
+    ]);
+  });
+
+  it("lists a past event with no debrief without a link or label, with a remove control", () => {
+    expect(pastEventRows(view({ pastDebriefs: [] }), [eventOf()])).toEqual({
+      rows: [{ name: "City Doubles Race", dates: "12 Oct 2026", finish: null, label: null, href: null, eventIndex: 0 }],
+      note: null,
+    });
+  });
+
+  it("keeps a past event's finish time and multi-day dates", () => {
+    const { rows } = pastEventRows(view({ pastDebriefs: [] }), [eventOf({ date: "2026-10-10", endDate: "2026-10-12", finishTimeMinutes: 605 })])!;
+    expect(rows[0]).toMatchObject({ dates: "10 – 12 Oct 2026", finish: "10:05" });
+  });
+
+  it("gives two rows to a race renamed or re-dated after its debrief", () => {
+    const debriefs = view({ pastDebriefs: [debriefOf()] });
+    const renamed = pastEventRows(debriefs, [eventOf({ name: "City Doubles Classic" })])!.rows;
+    expect(renamed.map((r) => [r.name, r.eventIndex, r.href === null])).toEqual([
+      ["City Doubles Race", null, false],
+      ["City Doubles Classic", 0, true],
+    ]);
+    const redated = pastEventRows(debriefs, [eventOf({ date: "2026-10-19" })])!.rows;
+    expect(redated).toHaveLength(2);
+    expect(redated.map((r) => r.dates)).toEqual(["19 Oct 2026", "12 Oct 2026"]);
+  });
+
+  it("matches by start date for a multi-day event", () => {
+    const d = debriefOf({ date: "2026-10-10", endDate: "2026-10-12" });
+    const { rows } = pastEventRows(view({ pastDebriefs: [d] }), [eventOf({ date: "2026-10-10", endDate: "2026-10-12" })])!;
+    expect(rows).toEqual([
+      { name: "City Doubles Race", dates: "10 – 12 Oct 2026", finish: "1:58", label: null, href: "debrief.html?event=2026-10-12_aaaaaaaaaa", eventIndex: 0 },
+    ]);
+  });
+
+  it("points eventIndex at the event's place in the list it was given", () => {
+    const events = [
+      eventOf({ name: "First Run", date: "2026-01-10" }),
+      eventOf({ name: "Second Run", date: "2026-05-10" }),
+      eventOf({ name: "Third Run", date: "2026-08-10" }),
+    ];
+    const { rows } = pastEventRows(view({ pastDebriefs: [debriefOf({ eventKey: "m", name: "Second Run", date: "2026-05-10" })] }), events)!;
+    const byName = Object.fromEntries(rows.map((r) => [r.name, r.eventIndex]));
+    expect(byName).toEqual({ "First Run": 0, "Second Run": 1, "Third Run": 2 });
+  });
+
+  it("lists newest first across debriefs and profile events, keeping arrival order for the same date", () => {
+    const v = view({ pastDebriefs: [
+      debriefOf({ eventKey: "a", name: "Oldest", date: "2025-03-01" }),
+      debriefOf({ eventKey: "b", name: "Newest", date: "2026-10-12" }),
+      debriefOf({ eventKey: "c", name: "Same day, first", date: "2026-01-04" }),
+    ] });
+    const events = [eventOf({ name: "Profile Mid", date: "2026-06-01" }), eventOf({ name: "Same day, second", date: "2026-01-04" })];
+    expect(names(pastEventRows(v, events))).toEqual(["Newest", "Profile Mid", "Same day, first", "Same day, second", "Oldest"]);
+  });
+
+  it("always shows the year, including across a year boundary and in ranges", () => {
+    const v = view({ pastDebriefs: [
+      debriefOf({ eventKey: "a", name: "New Year Run", date: "2026-01-01" }),
+      debriefOf({ eventKey: "b", name: "Last Day Run", date: "2025-12-31" }),
+      debriefOf({ eventKey: "c", name: "Two years", date: "2025-12-30", endDate: "2026-01-02" }),
+    ] });
+    expect(pastEventRows(v, [])!.rows.map((r) => r.dates)).toEqual(["1 Jan 2026", "31 Dec 2025", "30 Dec 2025 – 2 Jan 2026"]);
+  });
+
+  it("encodes the event key in the link", () => {
+    const [row] = pastEventRows(view({ pastDebriefs: [debriefOf({ eventKey: "2026-10-12_a b&c=d?" })] }), [])!.rows;
+    expect(row.href).toBe("debrief.html?event=2026-10-12_a%20b%26c%3Dd%3F");
+  });
+
+  it("returns names raw, leaving escaping to the renderer", () => {
+    const name = `<img src=x onerror="alert(1)"> & "Co"`;
+    const rows = pastEventRows(view({ pastDebriefs: [debriefOf({ name })] }), [eventOf({ name: "<b>Run</b>", date: "2026-01-01" })])!.rows;
+    expect(rows.map((r) => r.name)).toEqual([name, "<b>Run</b>"]);
+  });
+
+  describe("with 50 or more debriefs", () => {
+    const fifty = Array.from({ length: 50 }, (_, i) =>
+      debriefOf({ eventKey: `k${i}`, name: `Race ${i}`, date: `2026-${String(1 + Math.floor(i / 28)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}` }));
+
+    it("lists all 50 and says only the most recent are shown", () => {
+      const out = pastEventRows(view({ pastDebriefs: fifty, moreDebriefs: true }), [])!;
+      expect(out.rows).toHaveLength(50);
+      expect(out.note).toBe("Showing debriefs for your 50 most recent races.");
+    });
+
+    it("shows no note unless there are more", () => {
+      expect(pastEventRows(view({ pastDebriefs: fifty, moreDebriefs: false }), [])!.note).toBeNull();
+      expect(pastEventRows(view({ pastDebriefs: fifty }), [])!.note).toBeNull();
+    });
+
+    it("shows the note even when the only rows come from the profile", () => {
+      const out = pastEventRows(view({ pastDebriefs: [], moreDebriefs: true }), [eventOf()])!;
+      expect(out.note).toBe("Showing debriefs for your 50 most recent races.");
+    });
+
+    it("shows a profile event older than the 50th debrief without a link, with a remove control", () => {
+      const out = pastEventRows(view({ pastDebriefs: fifty, moreDebriefs: true }), [eventOf({ name: "Ancient Run", date: "2019-05-05" })])!;
+      expect(out.rows).toHaveLength(51);
+      expect(out.rows.at(-1)).toMatchObject({ name: "Ancient Run", href: null, eventIndex: 0 });
+    });
+  });
+
+  it("gives the same rows whatever today is, and does not read the clock", () => {
+    const v = view({ pastDebriefs: [debriefOf({ date: "2026-12-31", endDate: "2027-01-01" }), debriefOf({ eventKey: "z", name: "Z", date: "2026-01-01" })] });
+    const events = [eventOf({ name: "Old Run", date: "2020-02-29" })];
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T00:30:00Z") });
+    const early = pastEventRows(v, events);
+    vi.setSystemTime(new Date("2031-12-31T23:30:00Z"));
+    expect(pastEventRows(v, events)).toEqual(early);
+    expect(early!.rows.map((r) => r.dates)).toEqual(["31 Dec 2026 – 1 Jan 2027", "1 Jan 2026", "29 Feb 2020"]);
+  });
+
+  it("does not change the view or the events it is given", () => {
+    const v = view({ pastDebriefs: [debriefOf({ eventKey: "a", date: "2025-01-01" }), debriefOf({ eventKey: "b", date: "2026-01-01" })] });
+    const events = [eventOf({ name: "Old Run", date: "2019-01-01" }), eventOf()];
+    const copies = structuredClone({ v, events });
+    pastEventRows(v, events);
+    expect({ v, events }).toEqual(copies);
   });
 });

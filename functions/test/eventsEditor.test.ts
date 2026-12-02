@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error: a browser module with no types
 import { isPastEvent, splitEvents, collectEvents, shiftEndDate } from "../../public/js/events-editor.js";
+// @ts-expect-error: a browser module with no types
+import * as editorModule from "../../public/js/events-editor.js";
 import { reconcileEvents } from "../src/lib/eventReconciliation";
 
 const TODAY = "2026-11-30";
@@ -80,5 +82,96 @@ describe("a reconciled multi-day event on the Program page", () => {
     const [stageRace] = reconcileEvents([], [{ name: "Stage race", date: "2026-11-20", endDate: "2026-11-22" }], new Date("2026-11-21T00:00:00Z"));
     expect(stageRace.endDate).toBe("2026-11-22");
     expect(splitEvents([stageRace], "2026-11-21").upcoming).toEqual([stageRace]);
+  });
+});
+
+describe("saving the Profile events editor", () => {
+  const editor = (name: string) => (editorModule as unknown as Record<string, unknown>)[name] as (...args: unknown[]) => unknown;
+  const mergeEventsForSave = (upcoming: unknown, keptPast: unknown) => editor("mergeEventsForSave")(upcoming, keptPast) as Array<Record<string, unknown>>;
+  const removePastEvent = (past: unknown, index: number) => editor("removePastEvent")(past, index) as Array<Record<string, unknown>>;
+
+  const past = [
+    { name: "City Doubles Race", date: "2026-10-12", finishTimeMinutes: 118 },
+    { name: "Harbour 10K", date: "2026-03-01", endDate: "2026-03-02" },
+    { name: "Hill Climb", date: "2025-06-14" },
+  ];
+  const upcoming = [{ name: "Spring Marathon", date: "2027-04-04" }, { name: "Someday Swim", date: null }];
+
+  it("are functions of the events editor module", () => {
+    expect(typeof editor("mergeEventsForSave")).toBe("function");
+    expect(typeof editor("removePastEvent")).toBe("function");
+  });
+
+  it("writes back the upcoming rows and every kept past event, losing none", () => {
+    const saved = mergeEventsForSave(upcoming, past);
+    expect(saved).toHaveLength(5);
+    for (const e of [...upcoming, ...past]) expect(saved).toContainEqual(e);
+  });
+
+  it("keeps each past event's finish time and end date untouched", () => {
+    const saved = mergeEventsForSave([], past);
+    expect(saved).toEqual(past);
+  });
+
+  it("lists upcoming events first, then past ones, each group in the order given", () => {
+    expect(mergeEventsForSave(upcoming, past).map((e) => e.name)).toEqual([
+      "Spring Marathon", "Someday Swim", "City Doubles Race", "Harbour 10K", "Hill Climb",
+    ]);
+  });
+
+  it("gives the same result when run again on its own output split back apart", () => {
+    const once = mergeEventsForSave(upcoming, past);
+    const { upcoming: up, past: pa } = splitEvents(once, "2026-12-02");
+    expect(mergeEventsForSave(up, pa)).toEqual(once);
+  });
+
+  it("writes an edited upcoming event and leaves past events as they were", () => {
+    const edited = [{ name: "Spring Marathon Relay", date: "2027-04-11" }, upcoming[1]];
+    const saved = mergeEventsForSave(edited, past);
+    expect(saved.slice(0, 2)).toEqual(edited);
+    expect(saved.slice(2)).toEqual(past);
+    expect(saved.map((e) => e.name)).not.toContain("Spring Marathon");
+  });
+
+  it("writes only the past events when every upcoming row was removed", () => {
+    expect(mergeEventsForSave([], past)).toEqual(past);
+  });
+
+  it("writes only the upcoming rows when no past events are kept", () => {
+    expect(mergeEventsForSave(upcoming, [])).toEqual(upcoming);
+    expect(mergeEventsForSave([], [])).toEqual([]);
+  });
+
+  it("does not duplicate a race that appears once in each input", () => {
+    const saved = mergeEventsForSave(upcoming, past);
+    const keys = saved.map((e) => `${e.date}|${e.name}`);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("does not change its inputs or return either of them", () => {
+    const copies = structuredClone({ upcoming, past });
+    const saved = mergeEventsForSave(upcoming, past);
+    expect({ upcoming, past }).toEqual(copies);
+    expect(saved).not.toBe(upcoming);
+    expect(saved).not.toBe(past);
+  });
+
+  it("removes only the chosen past event, keeping the others in order", () => {
+    expect(removePastEvent(past, 1)).toEqual([past[0], past[2]]);
+    expect(removePastEvent(past, 0)).toEqual([past[1], past[2]]);
+    expect(removePastEvent(past, 2)).toEqual([past[0], past[1]]);
+  });
+
+  it("removes nothing for an index that is not there, and does not change its input", () => {
+    const copy = structuredClone(past);
+    expect(removePastEvent(past, 7)).toEqual(past);
+    expect(removePastEvent(past, -1)).toEqual(past);
+    removePastEvent(past, 0);
+    expect(past).toEqual(copy);
+  });
+
+  it("drops a removed past event from the save and nothing else", () => {
+    const saved = mergeEventsForSave(upcoming, removePastEvent(past, 1));
+    expect(saved.map((e) => e.name)).toEqual(["Spring Marathon", "Someday Swim", "City Doubles Race", "Hill Climb"]);
   });
 });
