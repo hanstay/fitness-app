@@ -165,7 +165,7 @@
   import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-functions.js";
   import { db, functions } from "./js/firebase-init.js";
   import { requireOnboarded } from "./js/auth-guard.js";
-  import { renderEventsEditor, collectEvents, splitEvents, mergeEventsForSave, removePastEvent } from "./js/events-editor.js";
+  import { renderEventsEditor, collectEvents, eventsForEditing, mergeEventsForSave, removePastEvent } from "./js/events-editor.js";
   import { renderCommitmentsEditor, collectCommitments } from "./js/commitments-editor.js";
   import { bindMessages } from "./js/ui-messages.js";
   import { loadAfterRace, renderPastEvents } from "./js/after-race.js";
@@ -192,7 +192,7 @@
   setList("equipment", a.equipment);
   setVal("goal", a.goal); setVal("injuries_constraints", a.injuries_constraints);
   const eventsEditor = document.getElementById("eventsEditor");
-  const { upcoming, past } = splitEvents(a.events || []);
+  const { upcoming, past } = await eventsForEditing(a.events || []);
   renderEventsEditor(eventsEditor, upcoming);
   let keptPast = past;
   let afterRaceView = null;
