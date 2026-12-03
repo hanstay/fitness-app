@@ -138,7 +138,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      # Runs can finish out of merge order; only the newest main may deploy.
+      - name: Skip unless this is the newest main
+        id: latest
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "deploy=true" >> "$GITHUB_OUTPUT"; else echo "main moved on to $head; its own run deploys it."; fi
+
+      - if: steps.latest.outputs.deploy == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
@@ -146,23 +154,28 @@ jobs:
             functions/package-lock.json
             functions-auth/package-lock.json
 
-      - name: Install dependencies
+      - if: steps.latest.outputs.deploy == 'true'
+        name: Install dependencies
         run: |
           npm --prefix functions ci --legacy-peer-deps
           npm --prefix functions-auth ci
 
-      - uses: google-github-actions/auth@v3
+      - if: steps.latest.outputs.deploy == 'true'
+        uses: google-github-actions/auth@v3
         with:
           project_id: fitness-app-47a06
           workload_identity_provider: projects/39106506907/locations/global/workloadIdentityPools/github/providers/fitness-app
           service_account: github-deployer@fitness-app-47a06.iam.gserviceaccount.com
 
       # No --force: a deploy that would delete a function fails here instead.
-      - name: Deploy the auth codebase
+      - if: steps.latest.outputs.deploy == 'true'
+        name: Deploy the auth codebase
         run: npx --yes firebase-tools@15 deploy --project "$FIREBASE_PROJECT" --only functions:auth --non-interactive
 
-      - name: Deploy functions and rules
+      - if: steps.latest.outputs.deploy == 'true'
+        name: Deploy functions and rules
         run: npx --yes firebase-tools@15 deploy --project "$FIREBASE_PROJECT" --only functions:default,firestore,storage --non-interactive
 
-      - name: Deploy hosting
+      - if: steps.latest.outputs.deploy == 'true'
+        name: Deploy hosting
         run: npx --yes firebase-tools@15 deploy --project "$FIREBASE_PROJECT" --only hosting --non-interactive

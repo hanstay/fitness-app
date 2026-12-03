@@ -8,7 +8,9 @@ production Firebase project `fitness-app-47a06`, in this order:
 2. `functions:default`, `firestore` (rules + indexes) and `storage` rules,
 3. `hosting`, last, so pages never call functions that aren't live yet.
 
-The job only runs while the repository variable `AUTO_DEPLOY` is `true`.
+The job only runs while the repository variable `AUTO_DEPLOY` is `true`. When
+several merges land close together, only the run for the newest `main` deploys;
+older runs skip the deploy steps.
 
 ## How GitHub signs in to Google
 
@@ -18,8 +20,8 @@ Google's Workload Identity Federation checks that token and only accepts it
 when it comes from the `main` branch of `hanstay/fitness-app` (repository id
 `1330156129`, so a renamed or re-created repo with the same name isn't
 trusted). The job then acts as the `github-deployer` service account, which
-can deploy but has no access to your Google account and no read access to
-Firestore data.
+can deploy but has no access to your Google account. Code it deploys still
+runs with the functions' own access, so treat merging to `main` as deploying.
 
 ## One-time setup
 
@@ -29,7 +31,6 @@ The CLI otherwise stops a non-interactive deploy to ask about it. Run once:
 
 ```powershell
 npx firebase-tools functions:artifacts:setpolicy --project fitness-app-47a06 --location us-central1 --force
-npx firebase-tools functions:artifacts:setpolicy --project fitness-app-47a06 --location asia-southeast1 --force
 ```
 
 The intervals.icu client secret is already in Secret Manager (PR #36), so CI
