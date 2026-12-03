@@ -153,7 +153,7 @@ function buildGroupProfileText(
       return [
         `Member ${i + 1} (uid ${uid}):`,
         `  Equipment: ${(a.equipment || []).join(", ") || "assume standard commercial gym"}`,
-        `  Own overall goal (context only; the group's goal comes first): ${a.goal || "general fitness"}`,
+        `  Own overall goal (personal context; the group's goal comes first): ${a.goal || "general fitness"}`,
         `  Injuries/constraints: ${a.injuries_constraints || "none reported"}`,
         `  Own target events (only used for "events" if the group stated none at all — see instructions):`,
         eventLines,
@@ -204,7 +204,7 @@ async function storedTimeZone(db: Firestore, uid: string | null): Promise<string
   return validTimeZone(summary.get("timeZone"));
 }
 
-function groupGoalText(group: GroupInfo, today: string, noneStated: string): string {
+function groupGoalText(group: GroupInfo, today: string, noneStated: string, ownGoal = ""): string {
   const targetEvents = upcomingEvents(group.events, today);
   const eventLines = targetEvents.length
     ? targetEvents.map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n")
@@ -213,7 +213,7 @@ function groupGoalText(group: GroupInfo, today: string, noneStated: string): str
     `Group's stated goal (from the group leader): ${group.goal}`,
     `Group's target event(s):`,
     eventLines,
-    formatPastEvents(pastEvents(group.events, today), group.goal) || null,
+    formatPastEvents(pastEvents(group.events, today), `${group.goal}\n${ownGoal}`) || null,
   ].filter((l): l is string => l !== null).join("\n");
 }
 
@@ -461,12 +461,12 @@ export async function runGenerateGroupProgram(
   })();
 
   const memberProfileText = [
-    `Today's date: ${memberToday}`,
+    `Group's date (decides which events are past): ${groupToday}`,
     `Group program: ${sharedProgram.title}`,
     `Current block: ${currentBlock} — write coachNotes/sportNotes/nutritionNote for THIS block`,
-    groupGoalText(group, groupToday, "none stated"),
+    groupGoalText(group, groupToday, "none stated", athlete.goal ?? ""),
     `Training days/week: ${athlete.training_days_per_week}`,
-    `Own overall goal (personal context; the group's goal above comes first): ${athlete.goal || "general fitness"}`,
+    `Own overall goal (personal context; the group's goal comes first): ${athlete.goal || "general fitness"}`,
     `Injuries/constraints: ${athlete.injuries_constraints || "none reported"}`,
     ...(easyDays ? [easyDaysChangeSummary(easyDays)] : []),
     freshnessBlock,

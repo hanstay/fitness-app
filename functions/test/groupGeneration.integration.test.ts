@@ -384,7 +384,7 @@ describe("group generation", () => {
       const prompt = memberLayerPrompt();
       expect(prompt).toContain("Ramp up for a 30 km run at 7:15-7:45 per km");
       expect(prompt).toContain("Birthday 30k on 2026-10-20");
-      expect(prompt).toContain("Today's date: 2026-09-15");
+      expect(prompt).toContain("Group's date (decides which events are past): 2026-09-15");
     });
 
     it("the member's own layer sees the group's past event as history only", async () => {
@@ -395,6 +395,7 @@ describe("group generation", () => {
       expect(past).toBeGreaterThan(-1);
       expect(prompt.indexOf("Doubles Race on 2026-09-12")).toBeGreaterThan(past);
       expect(prompt.slice(0, past)).not.toContain("Doubles Race on");
+      expect(prompt).toContain("The goal text mentions Doubles Race, which is already done.");
     });
 
     it("the member's own profile goal is context under the group's goal, not the plan's goal", async () => {
@@ -567,6 +568,7 @@ describe("group generation", () => {
 
       expect(promptOf("record_group_program")).toContain(`Today's date: ${groupToday}`);
       expect(promptOf("record_member_layer")).toContain(`Data freshness (today is ${memberToday})`);
+      expect(promptOf("record_member_layer")).toContain(`Group's date (decides which events are past): ${groupToday}`);
     });
 
     it.each([
