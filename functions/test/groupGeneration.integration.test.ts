@@ -360,6 +360,62 @@ describe("group generation", () => {
     expect((await db.doc("groups/g22/members/b").get()).data()?.changeSummary?.[0]).toContain("10 days of Recover & Reset");
   });
 
+  describe("scenario 23: after the leader sets a new goal past the group's event", () => {
+    const memberLayerPrompt = () =>
+      mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_member_layer")?.[0].userText as string;
+    const groupPrompt = () =>
+      mockExtractStructuredJson.mock.calls.find(([p]) => p.toolName === "record_group_program")?.[0].userText as string;
+
+    beforeEach(async () => {
+      await seedGroup("g23", ["a", "b"], { goal: "Finish the Doubles Race", events: [{ name: "Doubles Race", date: "2026-09-12" }] });
+      await seedMember("a", "a", "g23");
+      await seedMember("b", "b", "g23", { goal: "Complete the Doubles Race comfortably" });
+      await runGenerateProgram("a");
+      await db.doc("groups/g23").update({
+        goal: "Ramp up for a 30 km run at 7:15-7:45 per km",
+        events: [{ name: "Doubles Race", date: "2026-09-12" }, { name: "Birthday 30k", date: "2026-10-20" }],
+      });
+      mockExtractStructuredJson.mockClear();
+    });
+
+    it("the member's own layer is written for the group's new goal and next event", async () => {
+      await runGenerateProgram("b");
+
+      const prompt = memberLayerPrompt();
+      expect(prompt).toContain("Ramp up for a 30 km run at 7:15-7:45 per km");
+      expect(prompt).toContain("Birthday 30k on 2026-10-20");
+      expect(prompt).toContain("Group's date (decides which events are past): 2026-09-15");
+    });
+
+    it("the member's own layer sees the group's past event as history only", async () => {
+      await runGenerateProgram("b");
+
+      const prompt = memberLayerPrompt();
+      const past = prompt.indexOf("Past events (already done: history only, NOT targets");
+      expect(past).toBeGreaterThan(-1);
+      expect(prompt.indexOf("Doubles Race on 2026-09-12")).toBeGreaterThan(past);
+      expect(prompt.slice(0, past)).not.toContain("Doubles Race on");
+      expect(prompt).toContain("The goal text mentions Doubles Race, which is already done.");
+    });
+
+    it("the member's own profile goal is context under the group's goal, not the plan's goal", async () => {
+      await runGenerateProgram("b");
+
+      const prompt = memberLayerPrompt();
+      expect(prompt).not.toMatch(/^Goal: Complete the Doubles Race comfortably$/m);
+      expect(prompt.indexOf("Complete the Doubles Race comfortably")).toBeGreaterThan(prompt.indexOf("Ramp up for a 30 km run"));
+    });
+
+    it("the shared design labels each member's profile goal as their own, under the group's", async () => {
+      await runGenerateProgram("b", { force: true });
+
+      const prompt = groupPrompt();
+      expect(prompt).toContain("Ramp up for a 30 km run at 7:15-7:45 per km");
+      expect(prompt).not.toMatch(/^ {2}Goal: Complete the Doubles Race comfortably$/m);
+      expect(prompt).toContain("Complete the Doubles Race comfortably");
+    });
+  });
+
   it("scenario 11: two members starting the shared plan at once design it once", async () => {
     await seedGroup("g11", ["a", "b"]);
     await seedMember("a", "a", "g11");
@@ -512,6 +568,7 @@ describe("group generation", () => {
 
       expect(promptOf("record_group_program")).toContain(`Today's date: ${groupToday}`);
       expect(promptOf("record_member_layer")).toContain(`Data freshness (today is ${memberToday})`);
+      expect(promptOf("record_member_layer")).toContain(`Group's date (decides which events are past): ${groupToday}`);
     });
 
     it.each([
