@@ -127,7 +127,10 @@ log with an old import date as a missed upload, not missed training. Your job:
    per exercise (if a name appears twice in a day, give two entries in that order) — do not add,
    remove, or rename days/exercises.
 2. "currentState": this athlete's own honest, data-grounded snapshot (same rules as a solo
-   program: cite the actual sets behind a stall or PR, aerobic base from CTL, gaps).
+   program: cite the actual sets behind a stall or PR, aerobic base from CTL, gaps), judged
+   against the group's goal and target events. Past events are history: their data can explain
+   where the athlete is, but they are never the goal. The athlete's own overall goal is personal
+   context under the group's.
 3. "coachNotes"/"sportNotes"/"nutritionNote": this athlete's own individual guidance (injury/
    mobility, event strategy, fueling); null when not relevant.
 
@@ -150,7 +153,7 @@ function buildGroupProfileText(
       return [
         `Member ${i + 1} (uid ${uid}):`,
         `  Equipment: ${(a.equipment || []).join(", ") || "assume standard commercial gym"}`,
-        `  Goal: ${a.goal || "general fitness"}`,
+        `  Own overall goal (context only; the group's goal comes first): ${a.goal || "general fitness"}`,
         `  Injuries/constraints: ${a.injuries_constraints || "none reported"}`,
         `  Own target events (only used for "events" if the group stated none at all — see instructions):`,
         eventLines,
@@ -201,24 +204,27 @@ async function storedTimeZone(db: Firestore, uid: string | null): Promise<string
   return validTimeZone(summary.get("timeZone"));
 }
 
-function buildGroupContextText(group: GroupInfo, today: string, easyPlan: EasyDaysPlan | null, debriefBrief: string | null): string {
+function groupGoalText(group: GroupInfo, today: string, noneStated: string): string {
   const targetEvents = upcomingEvents(group.events, today);
-  const pastEventsText = formatPastEvents(pastEvents(group.events, today), group.goal);
   const eventLines = targetEvents.length
     ? targetEvents.map((e) => `  - ${e.name}${e.date ? ` on ${e.date}` : ""}`).join("\n")
-    : group.events.length
-      ? "  none upcoming"
-      : "  none stated — infer from members' own profiles if they agree, else keep the plan open-ended";
+    : group.events.length ? "  none upcoming" : `  ${noneStated}`;
+  return [
+    `Group's stated goal (from the group leader): ${group.goal}`,
+    `Group's target event(s):`,
+    eventLines,
+    formatPastEvents(pastEvents(group.events, today), group.goal) || null,
+  ].filter((l): l is string => l !== null).join("\n");
+}
+
+function buildGroupContextText(group: GroupInfo, today: string, easyPlan: EasyDaysPlan | null, debriefBrief: string | null): string {
   const fixedLines = group.fixedSessions.length
     ? group.fixedSessions.map((s) => `  - ${s.day}: ${s.activity}`).join("\n")
     : "  none";
   return [
     `Today's date: ${today}`,
     group.name ? `Group name: ${group.name}` : null,
-    `Group's stated goal (from the group leader): ${group.goal}`,
-    `Group's target event(s):`,
-    eventLines,
-    pastEventsText || null,
+    groupGoalText(group, today, "none stated — infer from members' own profiles if they agree, else keep the plan open-ended"),
     debriefBrief,
     easyPlan ? easyDaysPromptText(easyPlan) : null,
     `Group's shared training days/week: ${group.daysPerWeek} — schedule EXACTLY this many training days`,
@@ -455,10 +461,12 @@ export async function runGenerateGroupProgram(
   })();
 
   const memberProfileText = [
+    `Today's date: ${memberToday}`,
     `Group program: ${sharedProgram.title}`,
     `Current block: ${currentBlock} — write coachNotes/sportNotes/nutritionNote for THIS block`,
+    groupGoalText(group, groupToday, "none stated"),
     `Training days/week: ${athlete.training_days_per_week}`,
-    `Goal: ${athlete.goal || "general fitness"}`,
+    `Own overall goal (personal context; the group's goal above comes first): ${athlete.goal || "general fitness"}`,
     `Injuries/constraints: ${athlete.injuries_constraints || "none reported"}`,
     ...(easyDays ? [easyDaysChangeSummary(easyDays)] : []),
     freshnessBlock,
