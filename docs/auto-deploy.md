@@ -124,9 +124,9 @@ under the Actions tab and click **Re-run all jobs**.
   deploy normally.
 - **Bad change reached production**: revert the PR on GitHub; merging the
   revert deploys the previous code. Hosting alone can also be rolled back in
-  the Firebase console (Hosting → release history). Don't use **Re-run** on
-  an old CI run to roll back: it redeploys that run's code, including its
-  functions and rules, which is easy to do by accident.
+  the Firebase console (Hosting → release history). **Re-run** on an old CI
+  run doesn't roll back: only the run for the newest `main` deploys, so an
+  older run skips its deploy steps.
 
 ## Switching it off
 
